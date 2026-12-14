@@ -1,0 +1,25 @@
+{
+  "name": "Anosh Admin Console",
+  "short_name": "Anosh Admin",
+  "description": "Store Operations, Live Orders, Catalog Stock & Customer Recovery for Anosh Trading",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAFAFC",
+  "theme_color": "#9E1B2A",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

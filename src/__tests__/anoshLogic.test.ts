@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  DEMO_ADDRESSES,
+  DEMO_USER,
+  INITIAL_PRODUCTS,
+  LAUNCH_BANNERS,
+  PROMO_BANNERS,
+  SOFT_DRINK_BRANDS,
+  WATER_BRANDS,
+} from '../data/catalog';
+import { AR_STRINGS, EN_STRINGS } from '../i18n/translations';
+import {
+  BANNER_AR_MAP,
+  CATEGORY_LABELS_AR,
+  PRODUCT_AR_MAP,
+} from '../i18n/catalogTranslations';
+import {
+  buildOrderRecord,
+  calculateCartTotals,
+  filterAndSortProducts,
+  findVariation,
+  getNextOrderStatus,
+  getOrderStatusLabel,
+  getStockMeta,
+  isActiveOrderStatus,
+  normalizeOrderStatus,
+  validateMinimumOrder,
+} from '../utils/orderLogic';
+import {
+  FAST_DELIVERY_FEE,
+  formatCurrency,
+  FREE_DELIVERY_THRESHOLD,
+  hashPasswordSync,
+  MIN_ORDER_AMOUNT,
+  normalizePhoneDigits,
+  omitUndefined,
+  STANDARD_DELIVERY_FEE,
+  validateEmail,
+  validatePassword,
+  validatePhone,
+} from '../utils/validation';
+
+test('validation helpers enforce valid email, phone, password and deterministic hashes', () => {
+  assert.equal(validateEmail(''), 'Email address is required.');
+  assert.notEqual(validateEmail('bad-email'), null);
+  assert.equal(validateEmail('alex@anosh.app'), null);
+
+  assert.notEqual(validatePhone('123'), null);
+  assert.equal(validatePhone('+1 555 234 8890'), null);
+
+  assert.notEqual(validatePassword('123'), null);
+  assert.equal(validatePassword('Anosh123'), null);
+
+  assert.equal(hashPasswordSync('Anosh123'), hashPasswordSync('Anosh123'));
+  assert.notEqual(hashPasswordSync('Anosh123'), hashPasswordSync('Other123'));
+  assert.equal(formatCurrency(4.5), 'BD 4.50');
+  assert.equal(MIN_ORDER_AMOUNT, 7);
+});
+
+test('catalog covers all 8 store categories, variations, and promo banners', () => {
+  const expectedCategories = [
+    'water',
+    'sparkling_water',
+    'still_water',
+    'soft_drinks',
+    'juices',
+    'cakes_bakes',
+    'tissue',
+    'offers',
+  ] as const;
+
+  for (const cat of expectedCategories) {
+    const items = INITIAL_PRODUCTS.filter((p) => p.category === cat);
+    assert.ok(items.length >= 2, `Should include multiple ${cat} products`);
+    const filtered = filterAndSortProducts(INITIAL_PRODUCTS, { category: cat });
+    assert.equal(filtered.length, items.length);
+  }
+
+  const allWaterProducts = INITIAL_PRODUCTS.filter((p) =>
+    p.category.includes('water'),
+  );
+  for (const wb of WATER_BRANDS) {
+    const matches = filterAndSortProducts(INITIAL_PRODUCTS, {
+      category: 'water',
+      brand: wb.id,
+    });
+    assert.ok(matches.length >= 2, `Water brand ${wb.id} must have products`);
+  }
+  for (const sdb of SOFT_DRINK_BRANDS) {
+    const matches = filterAndSortProducts(INITIAL_PRODUCTS, {
+      category: 'soft_drinks',
+      brand: sdb.id,
+    });
+    assert.ok(matches.length >= 2, `Softdrink brand ${sdb.id} must have products`);
+  }
+  const sodaProducts = INITIAL_PRODUCTS.filter(
+    (p) => p.category === 'soft_drinks',
+  );
+  const juiceProducts = INITIAL_PRODUCTS.filter(
+    (p) => p.category === 'juices',
+  );
+
+  assert.ok(allWaterProducts.length >= 6, 'Should include multiple water products across water, sparkling, and still');
+  assert.ok(sodaProducts.length >= 4, 'Should include multiple softdrink products');
+  assert.ok(juiceProducts.length >= 2, 'Should include multiple juice products');
+  assert.ok(PROMO_BANNERS.length >= 3, 'Should include promotional banners');
+  assert.ok(LAUNCH_BANNERS.length >= 2, 'Should include new launch banners');
+
+  for (const banner of LAUNCH_BANNERS) {
+    assert.ok(banner.badge.length > 0);
+    assert.ok(banner.title.length > 0);
+    assert.ok(banner.subtitle.length > 0);
+    if (banner.targetProductId) {
+      assert.ok(
+        INITIAL_PRODUCTS.some((p) => p.id === banner.targetProductId),
+        `Launch banner target product ${banner.targetProductId} must exist`,
+      );
+    }
+  }
+
+  for (const product of INITIAL_PRODUCTS) {
+    assert.ok(product.variations.length >= 2, `${product.name} needs variations`);
+    const def = findVariation(product);
+    assert.ok(def.brand.length > 0);
+    assert.ok(def.volume.length > 0);
+    assert.ok(def.sizeLabel.length > 0);
+    assert.ok(def.price > 0);
+  }
+});
+
+test('filterAndSortProducts accurately filters by category, query, brand, stock, and sort', () => {
+  const onlyWater = filterAndSortProducts(INITIAL_PRODUCTS, {
+    category: 'water',
+  });
+  assert.ok(onlyWater.every((p) => p.category === 'water'));
+
+  const search20L = filterAndSortProducts(INITIAL_PRODUCTS, { query: '20L' });
+  assert.ok(search20L.some((p) => p.id === 'prod-water-20l'));
+
+  const brandFilter = filterAndSortProducts(INITIAL_PRODUCTS, {
+    brand: 'RedSpark',
+  });
+  assert.ok(brandFilter.length >= 2);
+  assert.ok(
+    brandFilter.every((p) => p.variations.some((v) => v.brand === 'RedSpark')),
+  );
+
+  const sortedLow = filterAndSortProducts(INITIAL_PRODUCTS, {
+    sortBy: 'price_low',
+  });
+  for (let i = 1; i < sortedLow.length; i += 1) {
+    const prev = findVariation(sortedLow[i - 1]).price;
+    const curr = findVariation(sortedLow[i]).price;
+    assert.ok(prev <= curr);
+  }
+});
+
+test('getStockMeta categorizes out of stock, low stock, and in stock states', () => {
+  assert.equal(getStockMeta(0).status, 'out_of_stock');
+  assert.equal(getStockMeta(3).status, 'low_stock');
+  assert.equal(getStockMeta(24).status, 'in_stock');
+});
+
+test('calculateCartTotals computes subtotal, savings, and free delivery threshold', () => {
+  const emptyTotals = calculateCartTotals([], INITIAL_PRODUCTS);
+  assert.equal(emptyTotals.subtotal, 0);
+  assert.equal(emptyTotals.deliveryFee, 0);
+  assert.equal(emptyTotals.savings, 0);
+  assert.equal(emptyTotals.total, 0);
+
+  const smallCart = [
+    {
+      id: 'c1',
+      productId: 'prod-water-20l',
+      variationId: 'var-20l-tap',
+      quantity: 1, // 1 * 4.50 = 4.50 < 7, orig 5.50 -> savings 1.00
+    },
+  ];
+  const smallTotals = calculateCartTotals(smallCart, INITIAL_PRODUCTS);
+  assert.equal(smallTotals.itemCount, 1);
+  assert.equal(smallTotals.subtotal, 4.5);
+  assert.equal(smallTotals.savings, 1.0);
+  assert.equal(smallTotals.deliveryFee, STANDARD_DELIVERY_FEE);
+  assert.equal(smallTotals.total, 4.5 + STANDARD_DELIVERY_FEE);
+  assert.equal(
+    smallTotals.amountForFreeDelivery,
+    FREE_DELIVERY_THRESHOLD - 4.5,
+  );
+
+  const largeCart = [
+    {
+      id: 'c2',
+      productId: 'prod-soda-cola',
+      variationId: 'var-cola-330-24',
+      quantity: 2, // 2 * 16.90 = 33.80 >= 7
+    },
+  ];
+  const largeTotals = calculateCartTotals(largeCart, INITIAL_PRODUCTS);
+  assert.equal(largeTotals.deliveryFee, 0);
+  assert.equal(largeTotals.amountForFreeDelivery, 0);
+  assert.equal(largeTotals.total, 33.8);
+
+  const fastLargeTotals = calculateCartTotals(largeCart, INITIAL_PRODUCTS, 'fast');
+  assert.equal(fastLargeTotals.deliverySpeed, 'fast');
+  assert.equal(fastLargeTotals.expressFee, FAST_DELIVERY_FEE);
+  assert.equal(fastLargeTotals.deliveryFee, FAST_DELIVERY_FEE);
+  assert.equal(fastLargeTotals.total, 35.8);
+
+  const belowMinErr = validateMinimumOrder(smallTotals.subtotal);
+  assert.ok(belowMinErr && belowMinErr.includes('BD 7.00'));
+  assert.ok(belowMinErr && belowMinErr.includes('BD 2.50'));
+  assert.ok(validateMinimumOrder(6.99) !== null);
+  assert.equal(validateMinimumOrder(7.0), null);
+  assert.equal(validateMinimumOrder(largeTotals.subtotal), null);
+});
+
+test('buildOrderRecord creates Cash on Delivery order and status progression', () => {
+  const { order, notification } = buildOrderRecord({
+    userId: DEMO_USER.id,
+    customerName: DEMO_USER.fullName,
+    customerEmail: DEMO_USER.email,
+    customerPhone: DEMO_USER.phone,
+    deliveryNotes: 'Ring bell',
+    address: DEMO_ADDRESSES[0],
+    cart: [
+      {
+        id: 'c1',
+        productId: 'prod-water-20l',
+        variationId: 'var-20l-tap',
+        quantity: 1,
+      },
+    ],
+    products: INITIAL_PRODUCTS,
+    existingOrderCount: 2,
+  });
+
+  assert.equal(order.paymentMethod, 'cash_on_delivery');
+  assert.equal(order.status, 'pending');
+  assert.equal(order.deliverySpeed, 'standard');
+  assert.equal(order.estimatedDelivery, 'Within 12 hours');
+
+  const fastOrderRes = buildOrderRecord({
+    userId: DEMO_USER.id,
+    customerName: DEMO_USER.fullName,
+    customerEmail: DEMO_USER.email,
+    customerPhone: DEMO_USER.phone,
+    deliverySpeed: 'fast',
+    address: DEMO_ADDRESSES[0],
+    cart: [
+      {
+        id: 'c2',
+        productId: 'prod-soda-cola',
+        variationId: 'var-cola-330-24',
+        quantity: 2,
+      },
+    ],
+    products: INITIAL_PRODUCTS,
+    existingOrderCount: 3,
+  });
+  assert.equal(fastOrderRes.order.deliverySpeed, 'fast');
+  assert.equal(fastOrderRes.order.deliveryFee, FAST_DELIVERY_FEE);
+  assert.equal(fastOrderRes.order.estimatedDelivery, 'Fast Delivery (Within 4 hours)');
+  assert.match(order.orderNumber, /^AN-\d{4}-1043$/);
+  assert.equal(order.courierName, 'Marcus Vance');
+  assert.equal(order.items.length, 1);
+  assert.equal(order.timeline.length, 1);
+  assert.equal(notification.orderId, order.id);
+  assert.equal(notification.read, false);
+  assert.match(notification.message, /BD \d+\.\d{2}/);
+
+  assert.equal(getNextOrderStatus('pending'), 'accepted');
+  assert.equal(getNextOrderStatus('accepted'), 'processing');
+  assert.equal(getNextOrderStatus('processing'), 'on_the_way');
+  assert.equal(getNextOrderStatus('on_the_way'), 'delivered');
+  assert.equal(getNextOrderStatus('delivered'), null);
+  assert.equal(getNextOrderStatus('rejected'), null);
+  assert.equal(getNextOrderStatus('cancelled'), null);
+  assert.equal(getOrderStatusLabel('accepted'), 'Confirmed');
+  assert.equal(getOrderStatusLabel('rejected'), 'Rejected');
+  assert.equal(getOrderStatusLabel('processing'), 'Processing');
+  assert.equal(getOrderStatusLabel('on_the_way'), 'On the Way');
+  assert.equal(normalizeOrderStatus('placed'), 'pending');
+  assert.equal(normalizeOrderStatus('confirmed'), 'accepted');
+  assert.equal(normalizeOrderStatus('out_for_delivery'), 'on_the_way');
+  assert.equal(isActiveOrderStatus('processing'), true);
+  assert.equal(isActiveOrderStatus('rejected'), false);
+  assert.equal(isActiveOrderStatus('cancelled'), false);
+});
+
+test('i18n translations provide complete English and Arabic parity across UI and catalog', () => {
+  const enKeys = Object.keys(EN_STRINGS) as (keyof typeof EN_STRINGS)[];
+  const arKeys = Object.keys(AR_STRINGS);
+  assert.equal(arKeys.length, enKeys.length);
+
+  for (const key of enKeys) {
+    assert.ok(AR_STRINGS[key] && AR_STRINGS[key].trim().length > 0, `Missing AR key: ${key}`);
+  }
+
+  for (const product of INITIAL_PRODUCTS) {
+    const ar = PRODUCT_AR_MAP[product.id];
+    assert.ok(ar && ar.name.length > 0, `Missing AR copy for product ${product.id}`);
+  }
+
+  for (const banner of [...PROMO_BANNERS, ...LAUNCH_BANNERS]) {
+    const ar = BANNER_AR_MAP[banner.id];
+    assert.ok(ar && ar.title.length > 0, `Missing AR copy for banner ${banner.id}`);
+  }
+
+  assert.equal(Object.keys(CATEGORY_LABELS_AR).length, 8);
+});
+
+test('omitUndefined strips optional undefined address fields before Firestore writes', () => {
+  const cleaned = omitUndefined({
+    id: 'addr-1',
+    userId: 'uid-1',
+    label: 'Home',
+    customLabel: undefined,
+    houseNumber: '12',
+    floorNumber: '2',
+    buildingStreet: undefined,
+    recipientName: 'Ali',
+    phone: '39255091',
+    street: '12, Floor 2',
+    landmark: undefined,
+    photoUri: undefined,
+    city: 'Riffa',
+    postalCode: '905',
+    isDefault: false,
+  });
+
+  assert.equal('customLabel' in cleaned, false);
+  assert.equal('buildingStreet' in cleaned, false);
+  assert.equal('landmark' in cleaned, false);
+  assert.equal('photoUri' in cleaned, false);
+  assert.equal(cleaned.houseNumber, '12');
+  assert.equal(cleaned.isDefault, false);
+
+  assert.equal(normalizePhoneDigits('+973 3925-5091'), '39255091');
+  assert.equal(normalizePhoneDigits('39255091'), '39255091');
+  assert.equal(normalizePhoneDigits('0097339255091'), '39255091');
+});

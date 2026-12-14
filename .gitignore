@@ -32,10 +32,24 @@ yarn-error.*
 
 # local env files
 .env*.local
+credentials.json
 
 # typescript
 *.tsbuildinfo
+.test-dist/
 
 # generated native folders
 /ios
 /android
+
+# web admin build & deps
+admin/node_modules/
+admin/dist/
+
+# firebase functions build & deps
+.firebase/
+functions/node_modules/
+functions/lib/
+functions/.env
+functions/.env.*
+!functions/.env.example

@@ -1,0 +1,714 @@
+import React, { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { SafeScreen } from '../../components/SafeScreen';
+import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
+import { AnoshButton } from '../../components/AnoshButton';
+import { ConfirmModal } from '../../components/ConfirmModal';
+import {
+  LivePulseDot,
+  RevealView,
+  triggerLayoutEase,
+} from '../../components/Motion';
+import { RiyalPrice } from '../../components/RiyalPrice';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import { useApp } from '../../context/AppContext';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { useTheme } from '../../theme/ThemeContext';
+import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
+import { RootStackParamList } from '../../types';
+import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
+import {
+  getOrderStatusLabel,
+  ORDER_STEPS,
+} from '../../utils/orderLogic';
+import { formatDateShort, formatTimeShort } from '../../utils/validation';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'OrderTracking'>;
+
+export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
+  const { colors } = useTheme();
+  const { t, getOrderStatusText } = useLanguage();
+  const { orders, cancelOrder, reorder } = useApp();
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const { refreshControl } = usePullToRefresh();
+
+  const order = orders.find((o) => o.id === route.params.orderId);
+
+  if (!order) {
+    return (
+      <SafeScreen style={[styles.safe, { backgroundColor: colors.surface }]}>
+        <ScreenHeader
+          title={t('tracking.title')}
+          onBack={() => navigation.goBack()}
+        />
+        <ScrollView
+          style={{ flex: 1, backgroundColor: colors.canvas }}
+          contentContainerStyle={styles.missing}
+          alwaysBounceVertical
+          refreshControl={refreshControl}
+        >
+          <Text style={[styles.missingText, { color: colors.textSecondary }]}>
+            Order details not found.
+          </Text>
+        </ScrollView>
+      </SafeScreen>
+    );
+  }
+
+  const canCancel =
+    order.status === 'pending' ||
+    order.status === 'accepted' ||
+    order.status === 'processing';
+  const isRejected = order.status === 'rejected';
+  const isCancelled = order.status === 'cancelled';
+  const isFailed = isCancelled || isRejected;
+  const activeStepIndex = ORDER_STEPS.findIndex(
+    (s) => s.status === order.status,
+  );
+
+  return (
+    <SafeScreen style={[styles.safe, { backgroundColor: colors.surface }]}>
+      <ScreenHeader
+        title={`#${order.orderNumber}`}
+        subtitle={t('orders.placedOn', {
+          date: formatDateShort(order.createdAt),
+        })}
+        onBack={() => navigation.goBack()}
+      />
+
+      <ScrollView
+        style={{ flex: 1, backgroundColor: colors.canvas }}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical
+        refreshControl={refreshControl}
+      >
+        {/* Live Ocean Hero Card */}
+        <RevealView delay={20} distance={14} scaleFrom={0.97} duration={320}>
+          <View
+            style={[
+              styles.heroCard,
+              SHADOWS.elevated,
+              { backgroundColor: colors.primaryDark },
+            ]}
+          >
+            <View style={styles.heroTopRow}>
+              <View
+                style={[
+                  styles.heroBadge,
+                  {
+                    backgroundColor: isFailed
+                      ? colors.dangerSoft
+                      : colors.cyanLight,
+                  },
+                ]}
+              >
+                {!isFailed && order.status !== 'delivered' ? (
+                  <LivePulseDot color={colors.primaryDark} size={6} />
+                ) : (
+                  <View
+                    style={[
+                      styles.heroDot,
+                      {
+                        backgroundColor: isFailed
+                          ? colors.danger
+                          : colors.primaryDark,
+                      },
+                    ]}
+                  />
+                )}
+              <Text
+                style={[
+                  styles.heroBadgeText,
+                  {
+                    color: isFailed ? colors.danger : colors.onCyan,
+                  },
+                ]}
+              >
+                {getOrderStatusText(
+                  order.status,
+                  getOrderStatusLabel(order.status),
+                )}
+              </Text>
+            </View>
+            <Text style={styles.heroCodTag}>Cash on Delivery</Text>
+          </View>
+
+          <Text style={styles.heroTitle}>
+            {order.status === 'delivered'
+              ? 'Order Delivered'
+              : isRejected
+              ? 'Order Rejected'
+              : isCancelled
+              ? 'Order Cancelled'
+              : 'Estimated Arrival'}
+          </Text>
+          <Text style={styles.heroEta}>
+            {isRejected
+              ? 'Your order was rejected by Anosh Dispatch.'
+              : order.estimatedDelivery}
+          </Text>
+        </View>
+
+        {/* Horizontal 5-Step Stepper */}
+        {!isFailed ? (
+          <View
+            style={[
+              styles.card,
+              SHADOWS.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+              Live Progress
+            </Text>
+            <View
+              style={[
+                styles.stepperBox,
+                { backgroundColor: colors.surfaceBlueTint },
+              ]}
+            >
+              <View
+                style={[
+                  styles.stepperLine,
+                  { backgroundColor: colors.borderStrong },
+                ]}
+              />
+              <View style={styles.stepperRow}>
+                {ORDER_STEPS.map((step, i) => {
+                  const done =
+                    i < activeStepIndex || order.status === 'delivered';
+                  const current =
+                    i === activeStepIndex && order.status !== 'delivered';
+                  const event = order.timeline.find(
+                    (e) => e.status === step.status,
+                  );
+
+                  return (
+                    <View key={step.status} style={styles.stepItem}>
+                      <View
+                        style={[
+                          styles.stepCircle,
+                          {
+                            backgroundColor:
+                              done || current
+                                ? colors.primary
+                                : colors.surfaceMuted,
+                            borderColor: current
+                              ? colors.primarySoft
+                              : 'transparent',
+                            borderWidth: current ? 4 : 0,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={
+                            done
+                              ? 'checkmark'
+                              : current
+                              ? 'car-outline'
+                              : 'ellipse'
+                          }
+                          size={done || current ? 15 : 8}
+                          color={
+                            done || current
+                              ? colors.textOnPrimary
+                              : colors.textTertiary
+                          }
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.stepLabel,
+                          {
+                            color: current
+                              ? colors.primaryDark
+                              : done
+                              ? colors.textPrimary
+                              : colors.textTertiary,
+                          },
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {getOrderStatusText(step.status, step.shortLabel)}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.stepTime,
+                          {
+                            color: current
+                              ? colors.primary
+                              : colors.textSecondary,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {event ? formatTimeShort(event.timestamp) : 'Pending'}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Courier Partner Card */}
+        <View
+          style={[
+            styles.card,
+            SHADOWS.card,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            Delivery Partner
+          </Text>
+          <View style={styles.courierRow}>
+            <Image
+              source={IMAGE_REGISTRY['courier-avatar']}
+              style={styles.courierAvatar}
+              contentFit="cover"
+            />
+            <View style={styles.courierMetaWrap}>
+              <Text
+                style={[styles.courierName, { color: colors.textPrimary }]}
+              >
+                {order.courierName}
+              </Text>
+              <Text
+                style={[styles.courierSub, { color: colors.textSecondary }]}
+              >
+                Chilled Van Fleet • {order.courierPhone}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Detailed Event Timeline */}
+        <View
+          style={[
+            styles.card,
+            SHADOWS.card,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            Tracking Updates
+          </Text>
+          <View style={styles.timelineList}>
+            {order.timeline.map((event, idx) => {
+              const isLast = idx === order.timeline.length - 1;
+              return (
+                <View key={`${event.status}-${idx}`} style={styles.timelineRow}>
+                  <View style={styles.timelineLeft}>
+                    <View
+                      style={[
+                        styles.timelineDot,
+                        {
+                          backgroundColor:
+                            event.status === 'cancelled' ||
+                            event.status === 'rejected'
+                              ? colors.danger
+                              : colors.primary,
+                        },
+                      ]}
+                    />
+                    {!isLast ? (
+                      <View
+                        style={[
+                          styles.timelineLine,
+                          { backgroundColor: colors.borderStrong },
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                  <View style={styles.timelineContent}>
+                    <View style={styles.timelineHeader}>
+                      <Text
+                        style={[
+                          styles.timelineTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        {event.title}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.timelineTime,
+                          { color: colors.textTertiary },
+                        ]}
+                      >
+                        {formatTimeShort(event.timestamp)}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.timelineDesc,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {event.description}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Address & Items Summary */}
+        <View
+          style={[
+            styles.card,
+            SHADOWS.card,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            Delivery Address & Items
+          </Text>
+          <View
+            style={[
+              styles.addressBox,
+              { backgroundColor: colors.surfaceBlueTint },
+            ]}
+          >
+            <Text style={[styles.addrName, { color: colors.textPrimary }]}>
+              {order.address.recipientName} ({order.address.label})
+            </Text>
+            <Text style={[styles.addrLine, { color: colors.textSecondary }]}>
+              {order.address.street}
+              {order.address.landmark ? `, ${order.address.landmark}` : ''},{' '}
+              {order.address.city} {order.address.postalCode}
+            </Text>
+            <Text style={[styles.addrLine, { color: colors.textSecondary }]}>
+              Phone: {order.customerPhone}
+            </Text>
+          </View>
+
+          <View style={styles.itemsList}>
+            {order.items.map((item) => (
+              <View
+                key={`${item.productId}-${item.variationId}`}
+                style={styles.itemRow}
+              >
+                <View style={styles.itemInfo}>
+                  <Text
+                    style={[styles.itemName, { color: colors.textPrimary }]}
+                  >
+                    {item.quantity}× {item.productName}
+                  </Text>
+                  <Text
+                    style={[styles.itemSub, { color: colors.textSecondary }]}
+                  >
+                    {item.sizeLabel} • {item.brand}
+                  </Text>
+                </View>
+                <RiyalPrice
+                  amount={item.unitPrice * item.quantity}
+                  style={[styles.itemPrice, { color: colors.textPrimary }]}
+                />
+              </View>
+            ))}
+          </View>
+
+          <View
+            style={[styles.billDivider, { backgroundColor: colors.border }]}
+          />
+
+          <View style={styles.totalRow}>
+            <Text style={[styles.totalLabel, { color: colors.textPrimary }]}>
+              Total (Cash on Delivery)
+            </Text>
+            <RiyalPrice
+              amount={order.total}
+              style={[styles.totalValue, { color: colors.primaryDark }]}
+            />
+          </View>
+        </View>
+
+        {/* Actions */}
+        {canCancel ? (
+          <AnoshButton
+            label={t('tracking.cancelOrder')}
+            variant="softDanger"
+            icon="close-circle-outline"
+            onPress={() => setCancelModalOpen(true)}
+          />
+        ) : (
+          <AnoshButton
+            label={t('tracking.reorderAll')}
+            icon="refresh-outline"
+            pill
+            onPress={() => {
+              const res = reorder(order.id);
+              if (res.ok) {
+                navigation.navigate('MainTabs', { screen: 'CartTab' });
+              }
+            }}
+          />
+        )}
+        </RevealView>
+      </ScrollView>
+
+      <ConfirmModal
+        visible={cancelModalOpen}
+        title={t('tracking.cancelTitle')}
+        message={t('tracking.cancelMsg', { orderNumber: order.orderNumber })}
+        confirmLabel={t('tracking.cancelConfirm')}
+        cancelLabel={t('common.cancel')}
+        tone="red"
+        icon="alert-circle-outline"
+        onCancel={() => setCancelModalOpen(false)}
+        onConfirm={() => {
+          setCancelModalOpen(false);
+          cancelOrder(order.id);
+        }}
+      />
+    </SafeScreen>
+  );
+};
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  missing: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  missingText: { fontFamily: FONTS.body, fontSize: 15 },
+  scroll: { padding: 16, paddingBottom: 36, gap: 15 },
+  heroCard: {
+    borderRadius: RADII.xl,
+    padding: 20,
+    gap: 8,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+  },
+  heroDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  heroBadgeText: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12,
+  },
+  heroCodTag: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 12,
+    color: '#BAE6FD',
+  },
+  heroTitle: {
+    fontFamily: FONTS.bodyMedium,
+    fontSize: 13,
+    color: '#FFE4E6',
+    marginTop: 6,
+  },
+  heroEta: {
+    fontFamily: FONTS.displayExtra,
+    fontSize: 22,
+    color: '#FFFFFF',
+  },
+  heroBtnWrap: {
+    marginTop: 8,
+  },
+  card: {
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+  },
+  cardTitle: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 16,
+  },
+  stepperBox: {
+    borderRadius: RADII.md,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    position: 'relative',
+  },
+  stepperLine: {
+    position: 'absolute',
+    top: 31,
+    left: 38,
+    right: 38,
+    height: 2,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  stepItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 5,
+  },
+  stepCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepLabel: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 11,
+    textAlign: 'center',
+  },
+  stepTime: {
+    fontFamily: FONTS.body,
+    fontSize: 10.5,
+  },
+  courierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  courierAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: RADII.pill,
+  },
+  courierMetaWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  courierName: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 15,
+  },
+  courierSub: {
+    fontFamily: FONTS.body,
+    fontSize: 12.5,
+  },
+  timelineList: {
+    gap: 12,
+  },
+  timelineRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  timelineLeft: {
+    alignItems: 'center',
+    width: 16,
+  },
+  timelineDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    marginTop: 4,
+  },
+  timelineLine: {
+    width: 2,
+    flex: 1,
+    marginTop: 4,
+    minHeight: 20,
+  },
+  timelineContent: {
+    flex: 1,
+    gap: 3,
+    paddingBottom: 6,
+  },
+  timelineHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  timelineTitle: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 14,
+  },
+  timelineTime: {
+    fontFamily: FONTS.body,
+    fontSize: 12,
+  },
+  timelineDesc: {
+    fontFamily: FONTS.body,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  addressBox: {
+    borderRadius: RADII.md,
+    padding: 13,
+    gap: 3,
+  },
+  addrName: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 14,
+  },
+  addrLine: {
+    fontFamily: FONTS.body,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  itemsList: {
+    gap: 10,
+  },
+  itemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+  },
+  itemInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  itemName: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 13.5,
+  },
+  itemSub: {
+    fontFamily: FONTS.body,
+    fontSize: 12,
+  },
+  itemPrice: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 13.5,
+    fontVariant: ['tabular-nums'],
+  },
+  billDivider: {
+    height: 1,
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  totalLabel: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 15,
+  },
+  totalValue: {
+    fontFamily: FONTS.displayExtra,
+    fontSize: 19,
+    fontVariant: ['tabular-nums'],
+  },
+});

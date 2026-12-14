@@ -1,0 +1,416 @@
+import {
+  CartItem,
+  DeliveryAddress,
+  DeliverySpeed,
+  Order,
+  OrderItemSnapshot,
+  OrderNotification,
+  OrderStatus,
+  Product,
+  ProductCategory,
+  ProductSubCategory,
+  ProductVariation,
+} from '../types';
+import {
+  FAST_DELIVERY_FEE,
+  formatCurrency,
+  FREE_DELIVERY_THRESHOLD,
+  MIN_ORDER_AMOUNT,
+  STANDARD_DELIVERY_FEE,
+} from './validation';
+
+export interface CartTotals {
+  itemCount: number;
+  subtotal: number;
+  savings: number;
+  deliverySpeed: DeliverySpeed;
+  expressFee: number;
+  deliveryFee: number;
+  amountForFreeDelivery: number;
+  freeDeliveryProgress: number;
+  total: number;
+}
+
+export function findVariation(
+  product: Product,
+  variationId?: string,
+  preferredBrand?: string,
+): ProductVariation {
+  return (
+    (variationId
+      ? product.variations.find((v) => v.id === variationId)
+      : undefined) ??
+    (preferredBrand
+      ? product.variations.find((v) => v.brand === preferredBrand)
+      : undefined) ??
+    product.variations.find((v) => v.id === product.defaultVariationId) ??
+    product.variations[0]
+  );
+}
+
+export function getStockMeta(stock: number): {
+  status: 'in_stock' | 'low_stock' | 'out_of_stock';
+  label: string;
+} {
+  if (stock <= 0) {
+    return { status: 'out_of_stock', label: 'Out of Stock' };
+  }
+  if (stock <= 5) {
+    return { status: 'low_stock', label: `Low Stock (${stock} left)` };
+  }
+  return { status: 'in_stock', label: `In Stock (${stock} available)` };
+}
+
+export function validateMinimumOrder(
+  subtotal: number,
+  minimumOrderAmount = MIN_ORDER_AMOUNT,
+): string | null {
+  if (subtotal < minimumOrderAmount) {
+    const remaining = Number(
+      Math.max(0, minimumOrderAmount - subtotal).toFixed(2),
+    );
+    return `Minimum order value is ${formatCurrency(minimumOrderAmount)}. Add ${formatCurrency(remaining)} more to complete your purchase.`;
+  }
+  return null;
+}
+
+export function calculateCartTotals(
+  cart: CartItem[],
+  products: Product[],
+  deliverySpeed: DeliverySpeed = 'standard',
+): CartTotals {
+  let itemCount = 0;
+  let subtotal = 0;
+  let savings = 0;
+
+  for (const item of cart) {
+    const product = products.find((p) => p.id === item.productId);
+    if (!product) {
+      continue;
+    }
+    const variation = findVariation(product, item.variationId);
+    itemCount += item.quantity;
+    subtotal += variation.price * item.quantity;
+    if (variation.originalPrice && variation.originalPrice > variation.price) {
+      savings += (variation.originalPrice - variation.price) * item.quantity;
+    }
+  }
+
+  subtotal = Number(subtotal.toFixed(2));
+  savings = Number(savings.toFixed(2));
+
+  const baseDeliveryFee =
+    subtotal === 0 || subtotal >= FREE_DELIVERY_THRESHOLD
+      ? 0
+      : STANDARD_DELIVERY_FEE;
+  const expressFee =
+    subtotal > 0 && deliverySpeed === 'fast' ? FAST_DELIVERY_FEE : 0;
+  const deliveryFee = Number((baseDeliveryFee + expressFee).toFixed(2));
+
+  const amountForFreeDelivery = Math.max(
+    0,
+    Number((FREE_DELIVERY_THRESHOLD - subtotal).toFixed(2)),
+  );
+  const freeDeliveryProgress = Math.min(
+    1,
+    subtotal / FREE_DELIVERY_THRESHOLD,
+  );
+  const total = Math.max(
+    0,
+    Number((subtotal + deliveryFee).toFixed(2)),
+  );
+
+  return {
+    itemCount,
+    subtotal,
+    savings,
+    deliverySpeed,
+    expressFee,
+    deliveryFee,
+    amountForFreeDelivery,
+    freeDeliveryProgress,
+    total,
+  };
+}
+
+export type ProductSortOption =
+  | 'popular'
+  | 'price_low'
+  | 'price_high'
+  | 'rating'
+  | 'newest';
+
+export interface ProductFilterParams {
+  category?: ProductCategory | 'all';
+  subCategory?: ProductSubCategory;
+  query?: string;
+  brand?: string | 'all';
+  inStockOnly?: boolean;
+  sortBy?: ProductSortOption;
+}
+
+const CATEGORY_SEARCH_TERMS: Record<ProductCategory, string> = {
+  water: 'drinking water packaged dispenser gallon 20l 5l',
+  sparkling_water: 'sparkling water carbonated fizz bubbles seltzer',
+  still_water: 'still water mineral spring alkaline bottles',
+  soft_drinks: 'soft drinks soda cola citrus fizz mixer beverage',
+  juices: 'juices pressed fruit orange mango pomegranate nectar citrus',
+  cakes_bakes: 'cakes bakes bakery croissant pastry muffin cookies',
+  tissue: 'tissue facial tissues kitchen rolls paper towel',
+  offers: 'anosh offers bundle combo deal discount value pack',
+};
+
+export function filterAndSortProducts(
+  products: Product[],
+  params: ProductFilterParams,
+): Product[] {
+  const query = (params.query ?? '').trim().toLowerCase();
+
+  const filtered = products.filter((product) => {
+    if (params.category && params.category !== 'all' && product.category !== params.category) {
+      return false;
+    }
+    if (
+      params.subCategory &&
+      params.subCategory !== 'all' &&
+      product.subCategory !== params.subCategory
+    ) {
+      return false;
+    }
+    if (params.brand && params.brand !== 'all') {
+      const hasBrand = product.variations.some((v) => v.brand === params.brand);
+      if (!hasBrand) {
+        return false;
+      }
+    }
+    if (params.inStockOnly) {
+      const hasStock = product.variations.some((v) => v.stock > 0);
+      if (!hasStock) {
+        return false;
+      }
+    }
+    if (query) {
+      const haystack = [
+        product.name,
+        product.tagline,
+        product.description,
+        CATEGORY_SEARCH_TERMS[product.category],
+        ...product.variations.map((v) => `${v.brand} ${v.volume} ${v.sizeLabel}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(query)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const sortBy = params.sortBy ?? 'popular';
+  return [...filtered].sort((a, b) => {
+    const varA = findVariation(a);
+    const varB = findVariation(b);
+    switch (sortBy) {
+      case 'price_low':
+        return varA.price - varB.price;
+      case 'price_high':
+        return varB.price - varA.price;
+      case 'rating':
+        return b.rating - a.rating;
+      case 'newest':
+        return (b.isNewArrival ? 1 : 0) - (a.isNewArrival ? 1 : 0);
+      case 'popular':
+      default:
+        return (b.isBestSeller ? 1 : 0) - (a.isBestSeller ? 1 : 0) || b.rating - a.rating;
+    }
+  });
+}
+
+export const ORDER_STEPS: {
+  status: Exclude<OrderStatus, 'rejected' | 'cancelled'>;
+  title: string;
+  shortLabel: string;
+  description: string;
+}[] = [
+  {
+    status: 'pending',
+    title: 'Pending',
+    shortLabel: 'Pending',
+    description: 'Your Cash on Delivery order is awaiting confirmation from Anosh Dispatch.',
+  },
+  {
+    status: 'accepted',
+    title: 'Confirmed',
+    shortLabel: 'Confirmed',
+    description: 'Your order has been accepted and confirmed for dispatch.',
+  },
+  {
+    status: 'processing',
+    title: 'Processing',
+    shortLabel: 'Processing',
+    description: 'Sealed water jars and chilled bottles are being packed for delivery.',
+  },
+  {
+    status: 'on_the_way',
+    title: 'On the Way',
+    shortLabel: 'On the Way',
+    description: 'Your delivery courier is on the way to your doorstep.',
+  },
+  {
+    status: 'delivered',
+    title: 'Delivered',
+    shortLabel: 'Delivered',
+    description: 'Order delivered and Cash on Delivery settled. Stay hydrated!',
+  },
+];
+
+export function isActiveOrderStatus(status: OrderStatus): boolean {
+  return (
+    status === 'pending' ||
+    status === 'accepted' ||
+    status === 'processing' ||
+    status === 'on_the_way'
+  );
+}
+
+export function normalizeOrderStatus(raw: string): OrderStatus {
+  switch (raw) {
+    case 'placed':
+    case 'pending':
+      return 'pending';
+    case 'confirmed':
+    case 'accepted':
+      return 'accepted';
+    case 'rejected':
+      return 'rejected';
+    case 'processing':
+      return 'processing';
+    case 'out_for_delivery':
+    case 'on_the_way':
+      return 'on_the_way';
+    case 'delivered':
+      return 'delivered';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return 'pending';
+  }
+}
+
+export function getNextOrderStatus(
+  current: OrderStatus,
+): Exclude<OrderStatus, 'rejected' | 'cancelled'> | null {
+  const index = ORDER_STEPS.findIndex((s) => s.status === current);
+  if (index === -1 || index >= ORDER_STEPS.length - 1) {
+    return null;
+  }
+  return ORDER_STEPS[index + 1].status;
+}
+
+export function getOrderStatusLabel(status: OrderStatus): string {
+  switch (status) {
+    case 'pending':
+      return 'Pending';
+    case 'accepted':
+      return 'Confirmed';
+    case 'rejected':
+      return 'Rejected';
+    case 'processing':
+      return 'Processing';
+    case 'on_the_way':
+      return 'On the Way';
+    case 'delivered':
+      return 'Delivered';
+    case 'cancelled':
+      return 'Cancelled';
+  }
+}
+
+export function buildOrderRecord(input: {
+  userId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  deliveryNotes?: string;
+  deliverySpeed?: DeliverySpeed;
+  address: DeliveryAddress;
+  cart: CartItem[];
+  products: Product[];
+  existingOrderCount: number;
+}): { order: Order; notification: OrderNotification } {
+  const now = new Date();
+  const iso = now.toISOString();
+  const orderSeq = 1041 + input.existingOrderCount;
+  const orderNumber = `AN-${now.getFullYear()}-${orderSeq}`;
+  const orderId = `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+  const items: OrderItemSnapshot[] = [];
+  for (const cartItem of input.cart) {
+    const product = input.products.find((p) => p.id === cartItem.productId);
+    if (!product) {
+      continue;
+    }
+    const variation = findVariation(product, cartItem.variationId);
+    items.push({
+      productId: product.id,
+      productName: product.name,
+      imageKey: product.imageKey,
+      variationId: variation.id,
+      brand: variation.brand,
+      volume: variation.volume,
+      sizeLabel: variation.sizeLabel,
+      unitPrice: variation.price,
+      quantity: cartItem.quantity,
+    });
+  }
+
+  const speed: DeliverySpeed = input.deliverySpeed ?? 'standard';
+  const totals = calculateCartTotals(input.cart, input.products, speed);
+  const etaLabel =
+    speed === 'fast' ? 'Fast Delivery (Within 4 hours)' : 'Within 12 hours';
+
+  const order: Order = {
+    id: orderId,
+    orderNumber,
+    userId: input.userId,
+    customerName: input.customerName.trim(),
+    customerEmail: input.customerEmail.trim(),
+    customerPhone: input.customerPhone.trim(),
+    deliveryNotes: input.deliveryNotes?.trim() || undefined,
+    deliverySpeed: speed,
+    address: input.address,
+    items,
+    paymentMethod: 'cash_on_delivery',
+    subtotal: totals.subtotal,
+    deliveryFee: totals.deliveryFee,
+    discount: Number(totals.savings.toFixed(2)),
+    total: totals.total,
+    status: 'pending',
+    estimatedDelivery: etaLabel,
+    courierName: 'Marcus Vance',
+    courierPhone: '+1 555 890 3412',
+    createdAt: iso,
+    timeline: [
+      {
+        status: 'pending',
+        title: ORDER_STEPS[0].title,
+        description: ORDER_STEPS[0].description,
+        timestamp: iso,
+      },
+    ],
+  };
+
+  const notification: OrderNotification = {
+    id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    userId: input.userId,
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    title: `Order ${order.orderNumber} Pending`,
+    message: `We received your Cash on Delivery order (${items.length} item${items.length === 1 ? '' : 's'}) totaling ${formatCurrency(totals.total)}.`,
+    status: 'pending',
+    createdAt: iso,
+    read: false,
+  };
+
+  return { order, notification };
+}

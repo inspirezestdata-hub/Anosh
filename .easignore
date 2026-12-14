@@ -1,0 +1,22 @@
+.git/
+node_modules/
+.expo/
+.test-dist/
+dist/
+web-build/
+design-system/
+src/__tests__/
+tsconfig.test.json
+credentials.json
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.log
+.env*.local
+# generated native folders
+/ios
+/android
+admin/
+functions/

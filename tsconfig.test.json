@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "ignoreDeprecations": "6.0",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "rootDir": "src",
+    "outDir": ".test-dist"
+  },
+  "include": [
+    "src/__tests__/**/*.ts",
+    "src/__tests__/**/*.d.ts",
+    "src/data/catalog.ts",
+    "src/utils/orderLogic.ts",
+    "src/utils/validation.ts",
+    "src/types/index.ts"
+  ]
+}

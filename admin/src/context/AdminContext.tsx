@@ -1,0 +1,1284 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  getIdTokenResult,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  User as FirebaseAuthUser,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
+import {
+  adminAuth,
+  adminDb,
+  adminStorage,
+  callAdminFunction,
+} from '../config/firebase';
+import {
+  CATEGORIES_META,
+  INITIAL_BANNERS,
+  INITIAL_CUSTOMERS,
+  INITIAL_ORDERS,
+  INITIAL_PRODUCTS,
+  REVENUE_TREND_SEED,
+} from '../data/seed';
+import { ADMIN_STRINGS, AdminStringKey } from '../i18n/strings';
+import {
+  AccountRecoveryRequest,
+  AdminBanner,
+  AdminLanguage,
+  AdminSection,
+  AdminThemeMode,
+  AdminUserState,
+  CategoryMeta,
+  CustomerRecord,
+  Order,
+  OrderStatus,
+  Product,
+  ProductCategory,
+  ProductVariation,
+  RecoveryRequestStatus,
+  RevenueDayPoint,
+} from '../types';
+
+const PREFS_STORAGE_KEY = '@anosh/admin_prefs_v1';
+
+export interface LowStockAlertItem {
+  productId: string;
+  productName: string;
+  category: ProductCategory;
+  imageKey: string;
+  variation: ProductVariation;
+}
+
+export interface CategoryStatItem {
+  category: ProductCategory;
+  nameEn: string;
+  nameAr: string;
+  productCount: number;
+  skuCount: number;
+  totalStock: number;
+  revenueBhd: number;
+  accentHex: string;
+}
+
+export interface AdminToast {
+  id: string;
+  text: string;
+  tone: 'crimson' | 'blue';
+}
+
+interface AdminContextValue {
+  // Auth
+  adminUser: AdminUserState | null;
+  authLoading: boolean;
+  authError: string | null;
+  isAdminDenied: boolean;
+  signedInEmail: string | null;
+  signInAdmin: (email: string, password: string) => Promise<string | null>;
+  sendAdminResetEmail: (email: string) => Promise<string | null>;
+  signOutAdmin: () => Promise<void>;
+
+  // Navigation & Preferences
+  section: AdminSection;
+  setSection: (section: AdminSection) => void;
+  globalQuery: string;
+  setGlobalQuery: (q: string) => void;
+  productCategoryFilter: 'all' | ProductCategory;
+  setProductCategoryFilter: (cat: 'all' | ProductCategory) => void;
+  openCategoryProducts: (cat: ProductCategory) => void;
+  language: AdminLanguage;
+  toggleLanguage: () => void;
+  theme: AdminThemeMode;
+  toggleTheme: () => void;
+  t: (key: AdminStringKey) => string;
+
+  // Store Data
+  categories: CategoryMeta[];
+  products: Product[];
+  orders: Order[];
+  banners: AdminBanner[];
+  customers: CustomerRecord[];
+  recoveryRequests: AccountRecoveryRequest[];
+  revenueSeries: RevenueDayPoint[];
+  toast: AdminToast | null;
+
+  // Derived metrics
+  totalRevenue: number;
+  activePipelineCount: number;
+  pendingRecoveryCount: number;
+  deliveredOrdersCount: number;
+  freeDeliveryRate: number;
+  averageOrderValue: number;
+  lowStockAlerts: LowStockAlertItem[];
+  categoryStats: CategoryStatItem[];
+
+  // Actions
+  advanceOrderStatus: (orderId: string) => void;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  assignCourier: (orderId: string, courierName: string) => void;
+  updateVariationStock: (
+    productId: string,
+    variationId: string,
+    nextStock: number,
+  ) => void;
+  restockVariation: (
+    productId: string,
+    variationId: string,
+    delta?: number,
+  ) => void;
+  upsertCategory: (category: CategoryMeta) => void;
+  moveCategoryOrder: (categoryId: string, direction: 'up' | 'down') => void;
+  toggleCategoryActive: (categoryId: string) => void;
+  deleteCategory: (categoryId: string) => void;
+  upsertProduct: (product: Product) => void;
+  deleteProduct: (productId: string) => void;
+  upsertBanner: (banner: AdminBanner) => void;
+  toggleBannerActive: (bannerId: string) => void;
+  deleteBanner: (bannerId: string) => void;
+  uploadImageAsset: (
+    folder: 'catalog' | 'banners',
+    id: string,
+    file: File,
+  ) => Promise<string>;
+  exportSnapshot: () => void;
+  resetDemoData: () => void;
+  recoverCustomerAccount: (input: {
+    targetUid: string;
+    newEmail?: string;
+    temporaryPassword?: string;
+    requestId?: string;
+    resolutionNote?: string;
+  }) => Promise<{ ok: boolean; error?: string; email?: string; passwordReset?: boolean }>;
+  dismissRecoveryRequest: (
+    requestId: string,
+    resolutionNote?: string,
+  ) => Promise<string | null>;
+}
+
+const AdminContext = createContext<AdminContextValue | null>(null);
+
+function normalizeCategories(items?: CategoryMeta[]): CategoryMeta[] {
+  const source = items?.length ? items : CATEGORIES_META;
+  return [...source]
+    .map((c, idx) => ({
+      ...c,
+      active: c.active ?? true,
+      sortOrder: typeof c.sortOrder === 'number' ? c.sortOrder : idx + 1,
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+function normalizeOrderStatus(raw: string): OrderStatus {
+  switch (raw) {
+    case 'placed':
+    case 'pending':
+      return 'pending';
+    case 'confirmed':
+    case 'accepted':
+      return 'accepted';
+    case 'rejected':
+      return 'rejected';
+    case 'processing':
+      return 'processing';
+    case 'out_for_delivery':
+    case 'on_the_way':
+      return 'on_the_way';
+    case 'delivered':
+      return 'delivered';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return 'pending';
+  }
+}
+
+function cleanFirestoreData<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+type BatchWriteOp = {
+  ref: ReturnType<typeof doc>;
+  data: Record<string, unknown>;
+};
+
+/** Commits Firestore merge writes in small batches so rule read limits are never exceeded. */
+async function commitMergeBatches(
+  ops: BatchWriteOp[],
+  chunkSize = 8,
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = writeBatch(adminDb);
+    for (const op of ops.slice(i, i + chunkSize)) {
+      batch.set(op.ref, op.data, { merge: true });
+    }
+    await batch.commit();
+  }
+}
+
+/** Ensures owner account claims are minted and refreshed in the active Auth ID token. */
+async function ensureOwnerAdminToken(user: FirebaseAuthUser): Promise<boolean> {
+  let tokenResult = await getIdTokenResult(user);
+  let hasClaim =
+    tokenResult.claims.admin === true || tokenResult.claims.role === 'admin';
+
+  if (
+    !hasClaim &&
+    (user.email ?? '').trim().toLowerCase() === 'anoshtrading@gmail.com'
+  ) {
+    try {
+      await callAdminFunction('claimOwnerAdminRole')({});
+      tokenResult = await getIdTokenResult(user, true);
+      hasClaim =
+        tokenResult.claims.admin === true ||
+        tokenResult.claims.role === 'admin';
+    } catch {
+      // Fall through to Firestore user role fallback
+    }
+  }
+  return hasClaim;
+}
+
+const NEXT_ORDER_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
+  pending: 'accepted',
+  accepted: 'processing',
+  processing: 'on_the_way',
+  on_the_way: 'delivered',
+};
+
+const BASELINE_CATEGORY_REVENUE: Record<string, number> = {
+  water: 4680,
+  sparkling_water: 1640,
+  still_water: 2390,
+  soft_drinks: 3120,
+  juices: 1980,
+  cakes_bakes: 2210,
+  tissue: 1490,
+  offers: 3890,
+};
+
+function loadSavedPrefs(): { language: AdminLanguage; theme: AdminThemeMode } {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return { language: 'en', theme: 'light' };
+    const parsed = JSON.parse(raw) as { language?: string; theme?: string };
+    return {
+      language: parsed.language === 'ar' ? 'ar' : 'en',
+      theme: parsed.theme === 'dark' ? 'dark' : 'light',
+    };
+  } catch {
+    return { language: 'en', theme: 'light' };
+  }
+}
+
+export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const initialPrefs = useMemo(() => loadSavedPrefs(), []);
+
+  const [adminUser, setAdminUser] = useState<AdminUserState | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isAdminDenied, setIsAdminDenied] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+
+  const [section, setSection] = useState<AdminSection>('dashboard');
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [productCategoryFilter, setProductCategoryFilter] = useState<
+    'all' | ProductCategory
+  >('all');
+  const [categories, setCategories] = useState<CategoryMeta[]>(CATEGORIES_META);
+  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [banners, setBanners] = useState<AdminBanner[]>(INITIAL_BANNERS);
+  const [customers, setCustomers] = useState<CustomerRecord[]>(INITIAL_CUSTOMERS);
+  const [recoveryRequests, setRecoveryRequests] = useState<AccountRecoveryRequest[]>([]);
+  const [language, setLanguage] = useState<AdminLanguage>(initialPrefs.language);
+  const [theme, setTheme] = useState<AdminThemeMode>(initialPrefs.theme);
+  const [toast, setToast] = useState<AdminToast | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({ language, theme }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [language, theme]);
+
+  const pushToast = useCallback(
+    (text: string, tone: 'crimson' | 'blue' = 'blue') => {
+      const id = `toast-${Date.now()}-${Math.random()}`;
+      setToast({ id, text, tone });
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, 3000);
+    },
+    [],
+  );
+
+  const reportMutationError = useCallback(
+    (err: unknown, fallback: string) => {
+      pushToast(err instanceof Error ? err.message : fallback, 'crimson');
+    },
+    [pushToast],
+  );
+
+  const seedFirestoreCatalog = useCallback(async (force = false) => {
+    if (adminAuth.currentUser) {
+      await ensureOwnerAdminToken(adminAuth.currentUser);
+    }
+
+    const [prodSnap, catSnap] = await Promise.all([
+      getDocs(collection(adminDb, 'products')),
+      getDocs(collection(adminDb, 'categories')),
+    ]);
+
+    if (!force && !prodSnap.empty && !catSnap.empty) {
+      return;
+    }
+
+    const ops: BatchWriteOp[] = [
+      ...CATEGORIES_META.map((cat) => ({
+        ref: doc(adminDb, 'categories', cat.id),
+        data: cleanFirestoreData(cat) as unknown as Record<string, unknown>,
+      })),
+      ...INITIAL_PRODUCTS.map((p) => ({
+        ref: doc(adminDb, 'products', p.id),
+        data: cleanFirestoreData({
+          ...p,
+          highlights: [p.tagline],
+          defaultVariationId: p.variations[0]?.id ?? '',
+          updatedAt: new Date().toISOString(),
+        }) as unknown as Record<string, unknown>,
+      })),
+      ...INITIAL_BANNERS.map((b, idx) => ({
+        ref: doc(adminDb, 'banners', b.id),
+        data: cleanFirestoreData({
+          ...b,
+          kind: b.group === 'whats_new' ? 'launch' : 'promo',
+          sortOrder: idx + 1,
+        }) as unknown as Record<string, unknown>,
+      })),
+    ];
+
+    const ordersSnap = await getDocs(collection(adminDb, 'orders'));
+    if (ordersSnap.empty) {
+      INITIAL_ORDERS.forEach((o) => {
+        ops.push({
+          ref: doc(adminDb, 'orders', o.id),
+          data: cleanFirestoreData({
+            ...o,
+            userId: o.customerId,
+          }) as unknown as Record<string, unknown>,
+        });
+      });
+    }
+
+    await commitMergeBatches(ops);
+  }, []);
+
+  // Auth listener with custom-claim + owner-bootstrap verification
+  useEffect(() => {
+    const unsub = onAuthStateChanged(adminAuth, async (user) => {
+      setAuthError(null);
+      if (!user) {
+        setAdminUser(null);
+        setSignedInEmail(null);
+        setIsAdminDenied(false);
+        setAuthLoading(false);
+        return;
+      }
+
+      setSignedInEmail(user.email ?? null);
+      try {
+        let hasAdminClaim = await ensureOwnerAdminToken(user);
+
+        if (!hasAdminClaim) {
+          const userSnap = await getDoc(doc(adminDb, 'users', user.uid));
+          if (userSnap.exists() && userSnap.data().role === 'admin') {
+            hasAdminClaim = true;
+          }
+        }
+
+        if (!hasAdminClaim) {
+          setAdminUser(null);
+          setIsAdminDenied(true);
+          setAuthLoading(false);
+          return;
+        }
+
+        setIsAdminDenied(false);
+        setAdminUser({
+          uid: user.uid,
+          email: user.email ?? '',
+          displayName: user.displayName ?? 'Anosh Admin',
+        });
+        setAuthLoading(false);
+        seedFirestoreCatalog(false).catch((err) => {
+          reportMutationError(err, 'Initial catalog sync failed');
+        });
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Auth check failed.');
+        setAdminUser(null);
+        setAuthLoading(false);
+      }
+    });
+
+    return unsub;
+  }, [reportMutationError, seedFirestoreCatalog]);
+
+  // Live Firestore subscriptions once signed in as Admin
+  useEffect(() => {
+    if (!adminUser) return;
+
+    const unsubCategories = onSnapshot(
+      query(collection(adminDb, 'categories'), orderBy('sortOrder', 'asc')),
+      (snap) => {
+        if (snap.empty) return;
+        setCategories(
+          normalizeCategories(
+            snap.docs.map((d) => ({ ...(d.data() as CategoryMeta), id: d.id })),
+          ),
+        );
+      },
+      () => {},
+    );
+
+    const unsubProducts = onSnapshot(
+      collection(adminDb, 'products'),
+      (snap) => {
+        if (snap.empty) return;
+        setProducts(
+          snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id })),
+        );
+      },
+      () => {},
+    );
+
+    const unsubOrders = onSnapshot(
+      query(collection(adminDb, 'orders'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        setOrders(
+          snap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const addr = (raw.address as Record<string, unknown>) ?? {};
+            return {
+              id: d.id,
+              orderNumber: String(raw.orderNumber ?? d.id),
+              customerId: String(raw.userId ?? raw.customerId ?? ''),
+              customerName: String(raw.customerName ?? 'Customer'),
+              customerPhone: String(raw.customerPhone ?? ''),
+              city: String(raw.city ?? addr.city ?? 'Bahrain'),
+              addressLine: String(raw.addressLine ?? addr.street ?? ''),
+              items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
+              subtotal: Number(raw.subtotal ?? 0),
+              deliveryFee: Number(raw.deliveryFee ?? 0),
+              total: Number(raw.total ?? 0),
+              paymentMethod: 'cash_on_delivery',
+              deliverySpeed:
+                raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
+              status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+              courierName: String(raw.courierName ?? 'Marcus Vance'),
+              createdAt: String(raw.createdAt ?? new Date().toISOString()),
+              deliveryWindow: String(
+                raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
+              ),
+            };
+          }),
+        );
+      },
+      () => {},
+    );
+
+    const unsubBanners = onSnapshot(
+      collection(adminDb, 'banners'),
+      (snap) => {
+        if (snap.empty) return;
+        setBanners(
+          snap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const group =
+              raw.group === 'curated_offer' || raw.group === 'whats_new'
+                ? raw.group
+                : raw.kind === 'launch'
+                  ? 'whats_new'
+                  : 'curated_offer';
+            return {
+              id: d.id,
+              group,
+              title: String(raw.title ?? ''),
+              subtitle: String(raw.subtitle ?? ''),
+              badge: String(raw.badge ?? ''),
+              ctaLabel: String(raw.ctaLabel ?? 'Explore'),
+              targetCategory: (raw.targetCategory as ProductCategory | 'all') ?? 'all',
+              tone: raw.tone === 'blue' ? 'blue' : 'red',
+              imageKey: String(raw.imageKey ?? 'banner-water-deal'),
+              imageUrl:
+                typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+              active: raw.active !== false,
+            };
+          }),
+        );
+      },
+      () => {},
+    );
+
+    const unsubUsers = onSnapshot(
+      collection(adminDb, 'users'),
+      (snap) => {
+        const remoteCustomers: CustomerRecord[] = snap.docs
+          .filter((d) => d.data().role !== 'admin')
+          .map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              fullName: String(raw.fullName ?? 'Customer'),
+              email: String(raw.email ?? ''),
+              phone: String(raw.phone ?? ''),
+              city: String(raw.city ?? 'Bahrain'),
+              addressSummary: String(
+                raw.addressSummary ?? 'Registered Firebase customer',
+              ),
+              joinedAt: String(raw.createdAt ?? new Date().toISOString()),
+            };
+          });
+        setCustomers(
+          remoteCustomers.length > 0 ? remoteCustomers : INITIAL_CUSTOMERS,
+        );
+      },
+      () => {},
+    );
+
+    const unsubRecovery = onSnapshot(
+      query(
+        collection(adminDb, 'recoveryRequests'),
+        orderBy('createdAt', 'desc'),
+      ),
+      (snap) => {
+        setRecoveryRequests(
+          snap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const rawStatus = String(raw.status ?? 'pending');
+            const status: RecoveryRequestStatus =
+              rawStatus === 'resolved' || rawStatus === 'dismissed'
+                ? rawStatus
+                : 'pending';
+            return {
+              id: d.id,
+              status,
+              fullName: String(raw.fullName ?? 'Customer'),
+              phone: String(raw.phone ?? ''),
+              oldEmail:
+                typeof raw.oldEmail === 'string' && raw.oldEmail
+                  ? raw.oldEmail
+                  : undefined,
+              requestedNewEmail:
+                typeof raw.requestedNewEmail === 'string' && raw.requestedNewEmail
+                  ? raw.requestedNewEmail
+                  : undefined,
+              notes:
+                typeof raw.notes === 'string' && raw.notes
+                  ? raw.notes
+                  : undefined,
+              matchedUserId:
+                typeof raw.matchedUserId === 'string' && raw.matchedUserId
+                  ? raw.matchedUserId
+                  : undefined,
+              matchedFullName:
+                typeof raw.matchedFullName === 'string' && raw.matchedFullName
+                  ? raw.matchedFullName
+                  : undefined,
+              matchedEmail:
+                typeof raw.matchedEmail === 'string' && raw.matchedEmail
+                  ? raw.matchedEmail
+                  : undefined,
+              matchedPhone:
+                typeof raw.matchedPhone === 'string' && raw.matchedPhone
+                  ? raw.matchedPhone
+                  : undefined,
+              matchedLastOrderNumber:
+                typeof raw.matchedLastOrderNumber === 'string' &&
+                raw.matchedLastOrderNumber
+                  ? raw.matchedLastOrderNumber
+                  : undefined,
+              resolutionNote:
+                typeof raw.resolutionNote === 'string' && raw.resolutionNote
+                  ? raw.resolutionNote
+                  : undefined,
+              resolvedAt:
+                typeof raw.resolvedAt === 'string' && raw.resolvedAt
+                  ? raw.resolvedAt
+                  : undefined,
+              createdAt: String(raw.createdAt ?? new Date().toISOString()),
+            };
+          }),
+        );
+      },
+      () => {},
+    );
+
+    return () => {
+      unsubCategories();
+      unsubProducts();
+      unsubOrders();
+      unsubBanners();
+      unsubUsers();
+      unsubRecovery();
+    };
+  }, [adminUser]);
+
+  const signInAdmin = useCallback(
+    async (email: string, password: string): Promise<string | null> => {
+      try {
+        await signInWithEmailAndPassword(
+          adminAuth,
+          email.trim().toLowerCase(),
+          password,
+        );
+        return null;
+      } catch (err) {
+        return err instanceof Error
+          ? err.message.replace(/^FirebaseError:\s*/i, '')
+          : 'Sign in failed.';
+      }
+    },
+    [],
+  );
+
+  const sendAdminResetEmail = useCallback(
+    async (email: string): Promise<string | null> => {
+      try {
+        await sendPasswordResetEmail(adminAuth, email.trim().toLowerCase());
+        return null;
+      } catch (err) {
+        return err instanceof Error
+          ? err.message.replace(/^FirebaseError:\s*/i, '')
+          : 'Could not send reset email.';
+      }
+    },
+    [],
+  );
+
+  const signOutAdmin = useCallback(async () => {
+    await signOut(adminAuth);
+    setAdminUser(null);
+    setIsAdminDenied(false);
+    setOrders([]);
+    setRecoveryRequests([]);
+  }, []);
+
+  const t = useCallback(
+    (key: AdminStringKey) => ADMIN_STRINGS[language][key],
+    [language],
+  );
+
+  const toggleLanguage = useCallback(() => {
+    setLanguage((prev) => (prev === 'en' ? 'ar' : 'en'));
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const updateOrderStatus = useCallback(
+    (orderId: string, status: OrderStatus) => {
+      const fn = callAdminFunction<
+        { orderId: string; status: OrderStatus },
+        { ok: boolean }
+      >('adminUpdateOrderStatus');
+      fn({ orderId, status })
+        .then(() => {
+          pushToast(`Order updated to ${status.replace(/_/g, ' ')}`);
+        })
+        .catch((err) => {
+          pushToast(
+            err instanceof Error ? err.message : 'Status update failed',
+            'crimson',
+          );
+        });
+    },
+    [pushToast],
+  );
+
+  const advanceOrderStatus = useCallback(
+    (orderId: string) => {
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) return;
+      const next = NEXT_ORDER_STATUS[target.status];
+      if (!next) return;
+      updateOrderStatus(orderId, next);
+    },
+    [orders, updateOrderStatus],
+  );
+
+  const assignCourier = useCallback(
+    (orderId: string, courierName: string) => {
+      updateDoc(doc(adminDb, 'orders', orderId), {
+        courierName,
+        updatedAt: new Date().toISOString(),
+      })
+        .then(() => pushToast(`Assigned courier ${courierName}`))
+        .catch((err) =>
+          pushToast(
+            err instanceof Error ? err.message : 'Could not assign courier',
+            'crimson',
+          ),
+        );
+    },
+    [pushToast],
+  );
+
+  const updateVariationStock = useCallback(
+    (productId: string, variationId: string, nextStock: number) => {
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+      const safeStock = Math.max(0, Math.round(nextStock));
+      const updatedVariations = product.variations.map((v) =>
+        v.id === variationId ? { ...v, stock: safeStock } : v,
+      );
+      updateDoc(doc(adminDb, 'products', productId), {
+        variations: cleanFirestoreData(updatedVariations),
+        updatedAt: new Date().toISOString(),
+      })
+        .then(() => pushToast('Inventory stock updated', 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to update stock'));
+    },
+    [products, pushToast, reportMutationError],
+  );
+
+  const restockVariation = useCallback(
+    (productId: string, variationId: string, delta = 20) => {
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+      const updatedVariations = product.variations.map((v) =>
+        v.id === variationId
+          ? { ...v, stock: Math.max(0, v.stock + delta) }
+          : v,
+      );
+      updateDoc(doc(adminDb, 'products', productId), {
+        variations: cleanFirestoreData(updatedVariations),
+        updatedAt: new Date().toISOString(),
+      })
+        .then(() => pushToast(`Added +${delta} units to inventory`, 'blue'))
+        .catch((err) => reportMutationError(err, 'Failed to restock item'));
+    },
+    [products, pushToast, reportMutationError],
+  );
+
+  const upsertProduct = useCallback(
+    (product: Product) => {
+      const payload = cleanFirestoreData({
+        ...product,
+        highlights: [product.tagline],
+        defaultVariationId: product.variations[0]?.id ?? '',
+        updatedAt: new Date().toISOString(),
+      });
+      setDoc(doc(adminDb, 'products', product.id), payload, { merge: true })
+        .then(() => pushToast(`Saved "${product.name}"`, 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to save product'));
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const deleteProduct = useCallback(
+    (productId: string) => {
+      deleteDoc(doc(adminDb, 'products', productId))
+        .then(() => pushToast('Removed product from catalog', 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to delete product'));
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const openCategoryProducts = useCallback((cat: ProductCategory) => {
+    setProductCategoryFilter(cat);
+    setSection('products');
+  }, []);
+
+  const upsertCategory = useCallback(
+    (category: CategoryMeta) => {
+      const payload = cleanFirestoreData({
+        ...category,
+        sortOrder:
+          typeof category.sortOrder === 'number'
+            ? category.sortOrder
+            : categories.length + 1,
+      });
+      setDoc(doc(adminDb, 'categories', category.id), payload, { merge: true })
+        .then(() => pushToast(`Saved category "${category.nameEn}"`, 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to save category'));
+    },
+    [categories.length, pushToast, reportMutationError],
+  );
+
+  const moveCategoryOrder = useCallback(
+    (categoryId: string, direction: 'up' | 'down') => {
+      const ordered = normalizeCategories(categories);
+      const idx = ordered.findIndex((c) => c.id === categoryId);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx === -1 || swapIdx < 0 || swapIdx >= ordered.length) return;
+      const copy = [...ordered];
+      const tmp = copy[idx];
+      copy[idx] = copy[swapIdx];
+      copy[swapIdx] = tmp;
+
+      const batch = writeBatch(adminDb);
+      copy.forEach((c, i) => {
+        batch.update(doc(adminDb, 'categories', c.id), { sortOrder: i + 1 });
+      });
+      batch
+        .commit()
+        .then(() => pushToast('Updated storefront category order'))
+        .catch((err) => reportMutationError(err, 'Failed to reorder categories'));
+    },
+    [categories, pushToast, reportMutationError],
+  );
+
+  const toggleCategoryActive = useCallback(
+    (categoryId: string) => {
+      const target = categories.find((c) => c.id === categoryId);
+      if (!target) return;
+      updateDoc(doc(adminDb, 'categories', categoryId), {
+        active: !target.active,
+      })
+        .then(() => pushToast('Updated category storefront visibility'))
+        .catch((err) => reportMutationError(err, 'Failed to update category'));
+    },
+    [categories, pushToast, reportMutationError],
+  );
+
+  const deleteCategory = useCallback(
+    (categoryId: string) => {
+      const linkedCount = products.filter(
+        (p) => p.category === categoryId,
+      ).length;
+      if (linkedCount > 0) {
+        pushToast(
+          `Cannot delete: ${linkedCount} product(s) still belong to this category`,
+          'crimson',
+        );
+        return;
+      }
+      deleteDoc(doc(adminDb, 'categories', categoryId))
+        .then(() => pushToast('Deleted empty category', 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to delete category'));
+    },
+    [products, pushToast, reportMutationError],
+  );
+
+  const upsertBanner = useCallback(
+    (banner: AdminBanner) => {
+      const payload = cleanFirestoreData({
+        ...banner,
+        kind: banner.group === 'whats_new' ? 'launch' : 'promo',
+      });
+      setDoc(doc(adminDb, 'banners', banner.id), payload, { merge: true })
+        .then(() => pushToast(`Saved banner "${banner.title}"`, 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to save banner'));
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const toggleBannerActive = useCallback(
+    (bannerId: string) => {
+      const target = banners.find((b) => b.id === bannerId);
+      if (!target) return;
+      updateDoc(doc(adminDb, 'banners', bannerId), {
+        active: !target.active,
+      })
+        .then(() => pushToast('Updated banner visibility'))
+        .catch((err) => reportMutationError(err, 'Failed to update banner'));
+    },
+    [banners, pushToast, reportMutationError],
+  );
+
+  const deleteBanner = useCallback(
+    (bannerId: string) => {
+      deleteDoc(doc(adminDb, 'banners', bannerId))
+        .then(() => pushToast('Deleted banner', 'crimson'))
+        .catch((err) => reportMutationError(err, 'Failed to delete banner'));
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const uploadImageAsset = useCallback(
+    async (
+      folder: 'catalog' | 'banners',
+      id: string,
+      file: File,
+    ): Promise<string> => {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const ref = storageRef(adminStorage, `${folder}/${id}-${Date.now()}-${safeName}`);
+      await uploadBytes(ref, file);
+      return await getDownloadURL(ref);
+    },
+    [],
+  );
+
+  const exportSnapshot = useCallback(() => {
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      projectId: 'anosh-trading-bh',
+      currency: 'BD',
+      freeDeliveryThresholdBhd: 7,
+      categories,
+      products,
+      orders,
+      banners,
+      customers,
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `anosh-firebase-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    pushToast('Exported Anosh catalog & orders JSON', 'blue');
+  }, [banners, categories, customers, orders, products, pushToast]);
+
+  const resetDemoData = useCallback(() => {
+    seedFirestoreCatalog(true)
+      .then(() =>
+        pushToast('Synced Anosh catalog & seed data to Firestore', 'crimson'),
+      )
+      .catch((err) =>
+        pushToast(
+          err instanceof Error ? err.message : 'Seed sync failed',
+          'crimson',
+        ),
+      );
+  }, [pushToast, seedFirestoreCatalog]);
+
+  const liveNonCancelledOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) => o.status !== 'cancelled' && o.status !== 'rejected',
+      ),
+    [orders],
+  );
+
+  const liveOrdersRevenue = useMemo(
+    () => liveNonCancelledOrders.reduce((sum, o) => sum + o.total, 0),
+    [liveNonCancelledOrders],
+  );
+
+  const baselineHistoricalTotal = useMemo(
+    () => REVENUE_TREND_SEED.reduce((sum, d) => sum + d.revenueBhd, 0),
+    [],
+  );
+
+  const totalRevenue = useMemo(
+    () => Number((baselineHistoricalTotal + liveOrdersRevenue).toFixed(2)),
+    [baselineHistoricalTotal, liveOrdersRevenue],
+  );
+
+  const activePipelineCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.status === 'pending' ||
+          o.status === 'accepted' ||
+          o.status === 'processing' ||
+          o.status === 'on_the_way',
+      ).length,
+    [orders],
+  );
+
+  const pendingRecoveryCount = useMemo(
+    () => recoveryRequests.filter((r) => r.status === 'pending').length,
+    [recoveryRequests],
+  );
+
+  const deliveredOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'delivered').length,
+    [orders],
+  );
+
+  const freeDeliveryRate = useMemo(() => {
+    if (liveNonCancelledOrders.length === 0) return 0;
+    const freeCount = liveNonCancelledOrders.filter(
+      (o) => o.subtotal >= 7 || o.deliveryFee === 0,
+    ).length;
+    return Math.round((freeCount / liveNonCancelledOrders.length) * 100);
+  }, [liveNonCancelledOrders]);
+
+  const averageOrderValue = useMemo(() => {
+    if (liveNonCancelledOrders.length === 0) return 0;
+    return Number((liveOrdersRevenue / liveNonCancelledOrders.length).toFixed(2));
+  }, [liveNonCancelledOrders, liveOrdersRevenue]);
+
+  const lowStockAlerts = useMemo<LowStockAlertItem[]>(() => {
+    const items: LowStockAlertItem[] = [];
+    for (const p of products) {
+      for (const v of p.variations) {
+        if (v.stock <= 5) {
+          items.push({
+            productId: p.id,
+            productName: p.name,
+            category: p.category,
+            imageKey: p.imageKey,
+            variation: v,
+          });
+        }
+      }
+    }
+    return items.sort((a, b) => a.variation.stock - b.variation.stock);
+  }, [products]);
+
+  const categoryStats = useMemo<CategoryStatItem[]>(() => {
+    const productCategoryById = new Map<string, ProductCategory>();
+    for (const p of products) {
+      productCategoryById.set(p.id, p.category);
+    }
+
+    const orderRevByCat: Partial<Record<ProductCategory, number>> = {};
+    for (const order of liveNonCancelledOrders) {
+      for (const item of order.items) {
+        const cat = productCategoryById.get(item.productId) ?? 'offers';
+        orderRevByCat[cat] =
+          (orderRevByCat[cat] ?? 0) + item.unitPrice * item.quantity;
+      }
+    }
+
+    return categories.map((meta) => {
+      const catProducts = products.filter((p) => p.category === meta.id);
+      const skuCount = catProducts.reduce(
+        (acc, p) => acc + p.variations.length,
+        0,
+      );
+      const totalStock = catProducts.reduce(
+        (acc, p) => acc + p.variations.reduce((s, v) => s + v.stock, 0),
+        0,
+      );
+      const baseRevenue = BASELINE_CATEGORY_REVENUE[meta.id] ?? 0;
+      const revenueBhd = Number(
+        (baseRevenue + (orderRevByCat[meta.id] ?? 0)).toFixed(2),
+      );
+      return {
+        category: meta.id,
+        nameEn: meta.nameEn,
+        nameAr: meta.nameAr,
+        productCount: catProducts.length,
+        skuCount,
+        totalStock,
+        revenueBhd,
+        accentHex: meta.accentHex,
+      };
+    });
+  }, [categories, liveNonCancelledOrders, products]);
+
+  const recoverCustomerAccount = useCallback(
+    async (input: {
+      targetUid: string;
+      newEmail?: string;
+      temporaryPassword?: string;
+      requestId?: string;
+      resolutionNote?: string;
+    }) => {
+      try {
+        const fn = callAdminFunction<
+          {
+            action: 'recover';
+            targetUid: string;
+            newEmail?: string;
+            temporaryPassword?: string;
+            requestId?: string;
+            resolutionNote?: string;
+          },
+          { ok: boolean; email?: string; passwordReset?: boolean }
+        >('adminRecoverUserAccount');
+        const res = await fn({
+          action: 'recover',
+          targetUid: input.targetUid,
+          newEmail: input.newEmail?.trim() || undefined,
+          temporaryPassword: input.temporaryPassword?.trim() || undefined,
+          requestId: input.requestId,
+          resolutionNote: input.resolutionNote?.trim() || undefined,
+        });
+        pushToast('Customer account access restored');
+        return {
+          ok: true,
+          email: res.data.email,
+          passwordReset: res.data.passwordReset,
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Account recovery failed';
+        pushToast(msg, 'crimson');
+        return { ok: false, error: msg };
+      }
+    },
+    [pushToast],
+  );
+
+  const dismissRecoveryRequest = useCallback(
+    async (requestId: string, resolutionNote?: string): Promise<string | null> => {
+      try {
+        const fn = callAdminFunction<
+          { action: 'dismiss'; requestId: string; resolutionNote?: string },
+          { ok: boolean }
+        >('adminRecoverUserAccount');
+        await fn({ action: 'dismiss', requestId, resolutionNote });
+        pushToast('Recovery request dismissed', 'crimson');
+        return null;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not dismiss request';
+        pushToast(msg, 'crimson');
+        return msg;
+      }
+    },
+    [pushToast],
+  );
+
+  const value = useMemo<AdminContextValue>(
+    () => ({
+      adminUser,
+      authLoading,
+      authError,
+      isAdminDenied,
+      signedInEmail,
+      signInAdmin,
+      sendAdminResetEmail,
+      signOutAdmin,
+      section,
+      setSection,
+      globalQuery,
+      setGlobalQuery,
+      productCategoryFilter,
+      setProductCategoryFilter,
+      openCategoryProducts,
+      language,
+      toggleLanguage,
+      theme,
+      toggleTheme,
+      t,
+      categories,
+      products,
+      orders,
+      banners,
+      customers,
+      recoveryRequests,
+      revenueSeries: REVENUE_TREND_SEED,
+      toast,
+      totalRevenue,
+      activePipelineCount,
+      pendingRecoveryCount,
+      deliveredOrdersCount,
+      freeDeliveryRate,
+      averageOrderValue,
+      lowStockAlerts,
+      categoryStats,
+      advanceOrderStatus,
+      updateOrderStatus,
+      assignCourier,
+      updateVariationStock,
+      restockVariation,
+      upsertCategory,
+      moveCategoryOrder,
+      toggleCategoryActive,
+      deleteCategory,
+      upsertProduct,
+      deleteProduct,
+      upsertBanner,
+      toggleBannerActive,
+      deleteBanner,
+      uploadImageAsset,
+      exportSnapshot,
+      resetDemoData,
+      recoverCustomerAccount,
+      dismissRecoveryRequest,
+    }),
+    [
+      adminUser,
+      authLoading,
+      authError,
+      isAdminDenied,
+      signedInEmail,
+      signInAdmin,
+      sendAdminResetEmail,
+      signOutAdmin,
+      section,
+      globalQuery,
+      productCategoryFilter,
+      openCategoryProducts,
+      language,
+      toggleLanguage,
+      theme,
+      toggleTheme,
+      t,
+      categories,
+      products,
+      orders,
+      banners,
+      customers,
+      recoveryRequests,
+      toast,
+      totalRevenue,
+      activePipelineCount,
+      pendingRecoveryCount,
+      deliveredOrdersCount,
+      freeDeliveryRate,
+      averageOrderValue,
+      lowStockAlerts,
+      categoryStats,
+      advanceOrderStatus,
+      updateOrderStatus,
+      assignCourier,
+      updateVariationStock,
+      restockVariation,
+      upsertCategory,
+      moveCategoryOrder,
+      toggleCategoryActive,
+      deleteCategory,
+      upsertProduct,
+      deleteProduct,
+      upsertBanner,
+      toggleBannerActive,
+      deleteBanner,
+      uploadImageAsset,
+      exportSnapshot,
+      resetDemoData,
+      recoverCustomerAccount,
+      dismissRecoveryRequest,
+    ],
+  );
+
+  return (
+    <AdminContext.Provider value={value}>{children}</AdminContext.Provider>
+  );
+};
+
+export function useAdmin(): AdminContextValue {
+  const ctx = useContext(AdminContext);
+  if (!ctx) {
+    throw new Error('useAdmin must be used inside AdminProvider');
+  }
+  return ctx;
+}
