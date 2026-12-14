@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -21,6 +22,8 @@ import {
   User as FirebaseAuthUser,
 } from 'firebase/auth';
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   deleteField,
@@ -64,6 +67,11 @@ import {
   StoreCategoryMeta,
   User,
 } from '../types';
+import {
+  presentLocalOrderNotification,
+  registerForPushNotificationsAsync,
+  syncAppNotificationBadge,
+} from '../utils/notificationService';
 import {
   calculateCartTotals,
   CartTotals,
@@ -190,6 +198,8 @@ interface AppContextValue {
   reorder: (orderId: string) => ActionResult;
   markNotificationRead: (notificationId: string) => void;
   markAllNotificationsRead: () => void;
+  deleteNotification: (notificationId: string) => void;
+  clearReadNotifications: () => void;
   refreshData: () => Promise<void>;
 }
 
@@ -316,6 +326,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const notificationsEnabledRef = useRef<boolean>(true);
+  const notifInitForUidRef = useRef<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const pushSyncedUidRef = useRef<string | null>(null);
+  const registeredTokensRef = useRef<{ fcmToken: string | null; expoToken: string | null }>({
+    fcmToken: null,
+    expoToken: null,
+  });
+  const recentPlacedOrderIdRef = useRef<string | null>(null);
+
   // Load persisted recent searches from AsyncStorage
   useEffect(() => {
     AsyncStorage.getItem(RECENT_SEARCHES_KEY)
@@ -430,12 +450,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!fbUser) return;
     const uid = fbUser.uid;
+    notifInitForUidRef.current = null;
+    seenNotifIdsRef.current = new Set();
+
+    const syncDevicePushToken = async (
+      enabled: boolean,
+      promptUser: boolean,
+    ) => {
+      if (!enabled) {
+        const { fcmToken, expoToken } = registeredTokensRef.current;
+        if (fcmToken || expoToken) {
+          await updateDoc(doc(firestoreDb, 'users', uid), {
+            ...(fcmToken ? { fcmTokens: arrayRemove(fcmToken) } : {}),
+            ...(expoToken ? { expoPushTokens: arrayRemove(expoToken) } : {}),
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      const reg = await registerForPushNotificationsAsync(promptUser);
+      if (!reg.granted) return;
+      if (reg.fcmToken || reg.expoToken) {
+        registeredTokensRef.current = {
+          fcmToken: reg.fcmToken ?? registeredTokensRef.current.fcmToken,
+          expoToken: reg.expoToken ?? registeredTokensRef.current.expoToken,
+        };
+        await setDoc(
+          doc(firestoreDb, 'users', uid),
+          {
+            ...(reg.fcmToken ? { fcmTokens: arrayUnion(reg.fcmToken) } : {}),
+            ...(reg.expoToken ? { expoPushTokens: arrayUnion(reg.expoToken) } : {}),
+            lastPushPlatform: reg.platform,
+            pushUpdatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        ).catch(() => {});
+      }
+    };
 
     const unsubUserDoc = onSnapshot(
       doc(firestoreDb, 'users', uid),
       (snap) => {
         if (snap.exists()) {
           const data = snap.data() as Partial<User>;
+          const notifEnabled = data.notificationsEnabled ?? true;
+          notificationsEnabledRef.current = notifEnabled;
           setCurrentUser({
             id: uid,
             fullName: data.fullName || fbUser.displayName || 'Anosh Customer',
@@ -443,17 +503,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             phone: data.phone || '',
             role: data.role,
             mustChangePassword: Boolean(data.mustChangePassword),
-            notificationsEnabled: data.notificationsEnabled ?? true,
+            notificationsEnabled: notifEnabled,
             createdAt: data.createdAt || new Date().toISOString(),
           });
+          if (pushSyncedUidRef.current !== uid) {
+            pushSyncedUidRef.current = uid;
+            void syncDevicePushToken(notifEnabled, notifEnabled);
+          }
         } else {
           const seedProfile = buildFallbackUserFromAuth(fbUser);
+          notificationsEnabledRef.current = true;
           setDoc(
             doc(firestoreDb, 'users', uid),
             { ...seedProfile, role: 'customer' },
             { merge: true },
           ).catch(() => {});
           setCurrentUser(seedProfile);
+          if (pushSyncedUidRef.current !== uid) {
+            pushSyncedUidRef.current = uid;
+            void syncDevicePushToken(true, true);
+          }
         }
       },
       () => {},
@@ -512,22 +581,82 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         orderBy('createdAt', 'desc'),
       ),
       (snap) => {
-        setNotifications(
-          snap.docs.map((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            return {
-              id: d.id,
-              userId: String(raw.userId ?? uid),
-              orderId: String(raw.orderId ?? ''),
-              orderNumber: String(raw.orderNumber ?? ''),
-              title: String(raw.title ?? ''),
-              message: String(raw.message ?? ''),
-              status: normalizeOrderStatus(String(raw.status ?? 'pending')),
-              createdAt: String(raw.createdAt ?? new Date().toISOString()),
-              read: Boolean(raw.read),
-            };
-          }),
+        const mapped: OrderNotification[] = snap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const rawType = String(raw.type ?? '');
+          const cleanType =
+            rawType === 'support' || rawType === 'announcement' || rawType === 'order'
+              ? rawType
+              : undefined;
+          const cleanCat =
+            typeof raw.categoryId === 'string' && raw.categoryId.trim()
+              ? (raw.categoryId.trim() as ProductCategory)
+              : undefined;
+          return {
+            id: d.id,
+            userId: String(raw.userId ?? uid),
+            orderId: String(raw.orderId ?? ''),
+            orderNumber: String(raw.orderNumber ?? ''),
+            type: cleanType,
+            categoryId: cleanCat,
+            title: String(raw.title ?? ''),
+            message: String(raw.message ?? ''),
+            status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+            createdAt: String(raw.createdAt ?? new Date().toISOString()),
+            read: Boolean(raw.read),
+          };
+        });
+
+        setNotifications(mapped);
+        const unreadCount = mapped.filter((n) => !n.read).length;
+        void syncAppNotificationBadge(
+          notificationsEnabledRef.current ? unreadCount : 0,
         );
+
+        if (notifInitForUidRef.current !== uid) {
+          notifInitForUidRef.current = uid;
+          seenNotifIdsRef.current = new Set(mapped.map((n) => n.id));
+          return;
+        }
+
+        const newlyArrived = mapped.filter(
+          (n) => !seenNotifIdsRef.current.has(n.id),
+        );
+        for (const n of mapped) {
+          seenNotifIdsRef.current.add(n.id);
+        }
+
+        if (!notificationsEnabledRef.current) return;
+
+        for (const n of newlyArrived) {
+          if (n.read) continue;
+          const ageMs = Date.now() - Date.parse(n.createdAt);
+          if (Number.isFinite(ageMs) && ageMs > 180_000) continue;
+
+          const skipForegroundToast =
+            n.orderId && recentPlacedOrderIdRef.current === n.orderId;
+          if (!skipForegroundToast) {
+            showToast(
+              n.title,
+              n.message,
+              n.status === 'cancelled' || n.status === 'rejected'
+                ? 'red'
+                : 'blue',
+            );
+          }
+
+          void presentLocalOrderNotification({
+            title: n.title,
+            body: n.message,
+            data: {
+              notificationId: n.id,
+              orderId: n.orderId,
+              orderNumber: n.orderNumber,
+              type: n.type ?? (n.orderNumber === 'SUPPORT' ? 'support' : n.orderId ? 'order' : 'announcement'),
+              categoryId: n.categoryId ?? '',
+            },
+          });
+        }
       },
       () => {},
     );
@@ -776,9 +905,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const logout = useCallback(async () => {
+    const uid = fbUser?.uid;
+    const { fcmToken, expoToken } = registeredTokensRef.current;
+    if (uid && (fcmToken || expoToken)) {
+      await updateDoc(doc(firestoreDb, 'users', uid), {
+        ...(fcmToken ? { fcmTokens: arrayRemove(fcmToken) } : {}),
+        ...(expoToken ? { expoPushTokens: arrayRemove(expoToken) } : {}),
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    pushSyncedUidRef.current = null;
+    notifInitForUidRef.current = null;
+    seenNotifIdsRef.current = new Set();
+    void syncAppNotificationBadge(0);
     await signOut(firebaseAuth).catch(() => {});
     showToast('Signed Out Safely', 'Your session has been cleared.');
-  }, [showToast]);
+  }, [fbUser, showToast]);
 
   const updateProfile = useCallback(
     async (input: {
@@ -792,6 +934,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const cleanName = input.fullName.trim();
         const cleanEmail = input.email.trim().toLowerCase();
         const cleanPhone = input.phone.trim();
+        const wasNotificationsEnabled = currentUser.notificationsEnabled;
+        const notifPreferenceChanged =
+          wasNotificationsEnabled !== input.notificationsEnabled;
 
         if (cleanName !== fbUser.displayName) {
           await firebaseUpdateProfile(fbUser, { displayName: cleanName }).catch(
@@ -801,6 +946,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         if (cleanEmail !== (fbUser.email ?? '').toLowerCase()) {
           await updateEmail(fbUser, cleanEmail);
         }
+
+        let pushPatch: Record<string, unknown> = {};
+        let permissionDenied = false;
+
+        if (input.notificationsEnabled) {
+          const reg = await registerForPushNotificationsAsync(
+            notifPreferenceChanged,
+          );
+          if (!reg.granted && notifPreferenceChanged) {
+            permissionDenied = true;
+          }
+          if (reg.fcmToken || reg.expoToken) {
+            registeredTokensRef.current = {
+              fcmToken: reg.fcmToken ?? registeredTokensRef.current.fcmToken,
+              expoToken: reg.expoToken ?? registeredTokensRef.current.expoToken,
+            };
+            pushPatch = {
+              ...(reg.fcmToken ? { fcmTokens: arrayUnion(reg.fcmToken) } : {}),
+              ...(reg.expoToken
+                ? { expoPushTokens: arrayUnion(reg.expoToken) }
+                : {}),
+              lastPushPlatform: reg.platform,
+              pushUpdatedAt: new Date().toISOString(),
+            };
+          }
+        } else {
+          const { fcmToken, expoToken } = registeredTokensRef.current;
+          pushPatch = {
+            ...(fcmToken ? { fcmTokens: arrayRemove(fcmToken) } : {}),
+            ...(expoToken ? { expoPushTokens: arrayRemove(expoToken) } : {}),
+            pushUpdatedAt: new Date().toISOString(),
+          };
+          void syncAppNotificationBadge(0);
+        }
+
+        notificationsEnabledRef.current = input.notificationsEnabled;
+
         await setDoc(
           doc(firestoreDb, 'users', fbUser.uid),
           {
@@ -808,11 +990,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             email: cleanEmail,
             phone: cleanPhone,
             notificationsEnabled: input.notificationsEnabled,
+            ...pushPatch,
             updatedAt: new Date().toISOString(),
           },
           { merge: true },
         );
-        showToast('Profile Updated', 'Your personal details have been saved.');
+
+        if (permissionDenied) {
+          showToast(
+            'Notifications Blocked',
+            'Allow notifications in your phone Settings to get delivery alerts.',
+            'red',
+          );
+        } else if (notifPreferenceChanged) {
+          showToast(
+            input.notificationsEnabled
+              ? 'Notifications Enabled'
+              : 'Notifications Paused',
+            input.notificationsEnabled
+              ? 'You will receive live order and delivery updates.'
+              : 'Live push alerts have been turned off for this device.',
+          );
+        } else {
+          showToast('Profile Updated', 'Your personal details have been saved.');
+        }
         return { ok: true };
       } catch (err) {
         return {
@@ -1254,6 +1455,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         });
 
         const order = normalizeOrderRecord(res.data.order, String(res.data.order.id));
+        recentPlacedOrderIdRef.current = order.id;
+        setTimeout(() => {
+          if (recentPlacedOrderIdRef.current === order.id) {
+            recentPlacedOrderIdRef.current = null;
+          }
+        }, 8000);
         showToast(`Order ${order.orderNumber} Pending`, 'Cash on Delivery confirmed.');
         return { ok: true, data: order };
       } catch (err) {
@@ -1342,6 +1549,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     batch.commit().catch(() => {});
   }, [currentUser, notifications]);
 
+  const deleteNotification = useCallback(
+    (notificationId: string) => {
+      if (!currentUser) return;
+      deleteDoc(
+        doc(
+          firestoreDb,
+          'users',
+          currentUser.id,
+          'notifications',
+          notificationId,
+        ),
+      ).catch(() => {});
+    },
+    [currentUser],
+  );
+
+  const clearReadNotifications = useCallback(() => {
+    if (!currentUser || notifications.length === 0) return;
+    const readItems = notifications.filter((n) => n.read);
+    if (readItems.length === 0) return;
+    const batch = writeBatch(firestoreDb);
+    for (const n of readItems) {
+      batch.delete(
+        doc(firestoreDb, 'users', currentUser.id, 'notifications', n.id),
+      );
+    }
+    batch.commit().catch(() => {});
+  }, [currentUser, notifications]);
+
   const addRecentSearch = useCallback((queryText: string) => {
     const clean = queryText.trim();
     if (!clean) return;
@@ -1417,6 +1653,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     reorder,
     markNotificationRead,
     markAllNotificationsRead,
+    deleteNotification,
+    clearReadNotifications,
     refreshData,
   };
 

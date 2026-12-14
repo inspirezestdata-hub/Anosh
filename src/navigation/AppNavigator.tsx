@@ -1,6 +1,8 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import {
+  createNavigationContainerRef,
   DarkTheme,
   DefaultTheme,
   NavigationContainer,
@@ -36,11 +38,15 @@ import {
   MainTabParamList,
   RootStackParamList,
 } from '../types';
-import { isActiveOrderStatus } from '../utils/orderLogic';
+import {
+  isActiveOrderStatus,
+  resolveNotificationTarget,
+} from '../utils/orderLogic';
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const RootStack = createNativeStackNavigator<RootStackParamList>();
+export const rootNavigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const AuthNavigator: React.FC = () => {
   const { colors } = useTheme();
@@ -117,9 +123,83 @@ const MainTabsNavigator: React.FC = () => {
 };
 
 export const AppNavigator: React.FC = () => {
-  const { isHydrated, currentUser } = useApp();
+  const { isHydrated, currentUser, markNotificationRead } = useApp();
   const { colors, isDark } = useTheme();
   const { t } = useLanguage();
+  const handledNotifResponsesRef = useRef<Set<string>>(new Set());
+
+  const routeFromNotificationResponse = useCallback(
+    (response: Notifications.NotificationResponse | null | undefined) => {
+      if (!response || !currentUser) return;
+      const reqId = response.notification?.request?.identifier ?? '';
+      const rawData = (response.notification?.request?.content?.data ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const notificationId =
+        typeof rawData.notificationId === 'string' ? rawData.notificationId : '';
+      const dedupeKey = `${reqId}:${notificationId}`;
+      if (handledNotifResponsesRef.current.has(dedupeKey)) return;
+      handledNotifResponsesRef.current.add(dedupeKey);
+
+      if (notificationId) {
+        markNotificationRead(notificationId);
+      }
+
+      const target = resolveNotificationTarget({
+        orderId: typeof rawData.orderId === 'string' ? rawData.orderId : '',
+        orderNumber:
+          typeof rawData.orderNumber === 'string' ? rawData.orderNumber : '',
+        type: typeof rawData.type === 'string' ? rawData.type : '',
+        categoryId:
+          typeof rawData.categoryId === 'string' ? rawData.categoryId : '',
+      });
+
+      const navigateWhenReady = () => {
+        if (!rootNavigationRef.isReady()) return;
+        if (target.kind === 'order') {
+          rootNavigationRef.navigate('OrderTracking', {
+            orderId: target.orderId,
+          });
+        } else if (target.kind === 'support') {
+          rootNavigationRef.navigate('EditProfile');
+        } else if (target.kind === 'category') {
+          rootNavigationRef.navigate('MainTabs', {
+            screen: 'CategoriesTab',
+            params: {
+              initialCategory: target.categoryId,
+              focusToken: Date.now(),
+            },
+          });
+        } else {
+          rootNavigationRef.navigate('Notifications');
+        }
+      };
+
+      if (rootNavigationRef.isReady()) {
+        navigateWhenReady();
+      } else {
+        setTimeout(navigateWhenReady, 250);
+      }
+    },
+    [currentUser, markNotificationRead],
+  );
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isHydrated || !currentUser) return;
+
+    const lastResponse = Notifications.getLastNotificationResponse();
+    if (lastResponse) {
+      routeFromNotificationResponse(lastResponse);
+    }
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      routeFromNotificationResponse(response);
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [currentUser, isHydrated, routeFromNotificationResponse]);
 
   if (!isHydrated) {
     return (
@@ -164,7 +244,7 @@ export const AppNavigator: React.FC = () => {
       };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={rootNavigationRef} theme={navTheme}>
       {currentUser ? (
         <RootStack.Navigator
           screenOptions={{

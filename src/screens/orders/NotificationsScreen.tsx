@@ -15,8 +15,9 @@ import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
-import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
-import { OrderStatus, RootStackParamList } from '../../types';
+import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
+import { OrderNotification, OrderStatus, RootStackParamList } from '../../types';
+import { resolveNotificationTarget } from '../../utils/orderLogic';
 import { formatDateShort, formatTimeShort } from '../../utils/validation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Notifications'>;
@@ -25,15 +26,27 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
   const { t } = useLanguage();
   const {
+    currentUser,
     notifications,
     unreadNotificationCount,
     markNotificationRead,
     markAllNotificationsRead,
+    deleteNotification,
+    clearReadNotifications,
+    updateProfile,
   } = useApp();
   const { refreshControl } = usePullToRefresh();
+  const hasReadNotifications = notifications.some((n) => n.read);
+  const alertsPaused = currentUser ? !currentUser.notificationsEnabled : false;
 
-  const getNotifIcon = (status: OrderStatus): keyof typeof Ionicons.glyphMap => {
-    switch (status) {
+  const getNotifIcon = (notif: OrderNotification): keyof typeof Ionicons.glyphMap => {
+    if (notif.type === 'support' || notif.orderNumber === 'SUPPORT') {
+      return 'shield-checkmark';
+    }
+    if (notif.type === 'announcement' && !notif.orderId) {
+      return 'megaphone';
+    }
+    switch (notif.status as OrderStatus) {
       case 'cancelled':
       case 'rejected':
         return 'close-circle';
@@ -48,6 +61,30 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
       case 'pending':
       default:
         return 'time';
+    }
+  };
+
+  const handleOpenNotification = (notif: OrderNotification) => {
+    triggerLayoutEase();
+    markNotificationRead(notif.id);
+    const target = resolveNotificationTarget({
+      orderId: notif.orderId,
+      orderNumber: notif.orderNumber,
+      type: notif.type,
+      categoryId: notif.categoryId,
+    });
+    if (target.kind === 'order') {
+      navigation.navigate('OrderTracking', { orderId: target.orderId });
+    } else if (target.kind === 'support') {
+      navigation.navigate('EditProfile');
+    } else if (target.kind === 'category') {
+      navigation.navigate('MainTabs', {
+        screen: 'CategoriesTab',
+        params: {
+          initialCategory: target.categoryId,
+          focusToken: Date.now(),
+        },
+      });
     }
   };
 
@@ -81,6 +118,21 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
                 {t('notifications.markAllRead')}
               </Text>
             </Pressable>
+          ) : hasReadNotifications ? (
+            <Pressable
+              onPress={() => {
+                triggerLayoutEase();
+                clearReadNotifications();
+              }}
+              style={[
+                styles.markAllBtn,
+                { backgroundColor: colors.surfaceBlueTint },
+              ]}
+            >
+              <Text style={[styles.markAll, { color: colors.primaryDark }]}>
+                {t('notifications.clearRead')}
+              </Text>
+            </Pressable>
           ) : undefined
         }
       />
@@ -92,6 +144,48 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
+        {alertsPaused && currentUser ? (
+          <View
+            style={[
+              styles.pausedBanner,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primary,
+              },
+            ]}
+          >
+            <Ionicons
+              name="notifications-off-outline"
+              size={20}
+              color={colors.primaryDark}
+            />
+            <Text
+              style={[styles.pausedBannerText, { color: colors.primaryDark }]}
+            >
+              {t('notifications.pausedBanner')}
+            </Text>
+            <Pressable
+              onPress={() => {
+                triggerLayoutEase();
+                void updateProfile({
+                  fullName: currentUser.fullName,
+                  email: currentUser.email,
+                  phone: currentUser.phone,
+                  notificationsEnabled: true,
+                });
+              }}
+              style={[
+                styles.enablePillBtn,
+                { backgroundColor: colors.primary },
+              ]}
+            >
+              <Text style={styles.enablePillText}>
+                {t('notifications.enableBtn')}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {notifications.length === 0 ? (
           <RevealView delay={40} distance={14} scaleFrom={0.98}>
             <View
@@ -136,6 +230,18 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
           notifications.map((notif, idx) => {
             const isCancelled =
               notif.status === 'cancelled' || notif.status === 'rejected';
+            const target = resolveNotificationTarget({
+              orderId: notif.orderId,
+              orderNumber: notif.orderNumber,
+              type: notif.type,
+              categoryId: notif.categoryId,
+            });
+            const tagLabel =
+              target.kind === 'order' && notif.orderNumber
+                ? `#${notif.orderNumber}`
+                : target.kind === 'support'
+                ? t('notifications.typeSupport')
+                : t('notifications.typeAnnouncement');
             return (
               <RevealView
                 key={notif.id}
@@ -144,13 +250,7 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
               >
                 <AnimatedPressable
                   scaleTo={0.98}
-                  onPress={() => {
-                    triggerLayoutEase();
-                    markNotificationRead(notif.id);
-                    navigation.navigate('OrderTracking', {
-                      orderId: notif.orderId,
-                    });
-                  }}
+                  onPress={() => handleOpenNotification(notif)}
                   style={[
                     styles.notifCard,
                     SHADOWS.card,
@@ -177,7 +277,7 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
                   ]}
                 >
                   <Ionicons
-                    name={getNotifIcon(notif.status)}
+                    name={getNotifIcon(notif)}
                     size={20}
                     color={
                       isCancelled ? colors.danger : colors.primaryDark
@@ -215,15 +315,33 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
                     ]}
                   >
                     {formatDateShort(notif.createdAt)} at{' '}
-                    {formatTimeShort(notif.createdAt)} • #{notif.orderNumber}
+                    {formatTimeShort(notif.createdAt)} • {tagLabel}
                   </Text>
                 </View>
 
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={colors.textTertiary}
-                />
+                {target.kind !== 'inbox' ? (
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={colors.textTertiary}
+                  />
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      triggerLayoutEase();
+                      deleteNotification(notif.id);
+                    }}
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss notification"
+                  >
+                    <Ionicons
+                      name="close-outline"
+                      size={18}
+                      color={colors.textTertiary}
+                    />
+                  </Pressable>
+                )}
                 </AnimatedPressable>
               </RevealView>
             );
@@ -319,5 +437,30 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.body,
     fontSize: 11.5,
     marginTop: 2,
+  },
+  pausedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  pausedBannerText: {
+    flex: 1,
+    fontFamily: FONTS.bodySemi,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  enablePillBtn: {
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  enablePillText: {
+    color: '#FFFFFF',
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12,
   },
 });

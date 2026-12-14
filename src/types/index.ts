@@ -236,11 +236,15 @@ export interface Order {
   timeline: OrderTimelineEvent[];
 }
 
+export type NotificationType = 'order' | 'support' | 'announcement';
+
 export interface OrderNotification {
   id: string;
   userId: string;
   orderId: string;
   orderNumber: string;
+  type?: NotificationType;
+  categoryId?: ProductCategory;
   title: string;
   message: string;
   status: OrderStatus;

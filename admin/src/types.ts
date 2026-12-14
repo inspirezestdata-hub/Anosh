@@ -6,7 +6,8 @@ export type AdminSection =
   | 'categories'
   | 'products'
   | 'banners'
-  | 'customers';
+  | 'customers'
+  | 'notifications';
 
 export type AdminLanguage = 'en' | 'ar';
 export type AdminThemeMode = 'light' | 'dark';
@@ -107,6 +108,8 @@ export interface CustomerRecord {
   city: string;
   addressSummary: string;
   joinedAt: string;
+  notificationsEnabled?: boolean;
+  pushTokensCount?: number;
 }
 
 export type RecoveryRequestStatus = 'pending' | 'resolved' | 'dismissed';

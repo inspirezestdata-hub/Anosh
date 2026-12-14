@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -174,9 +175,69 @@ interface AdminContextValue {
     requestId: string,
     resolutionNote?: string,
   ) => Promise<string | null>;
+  browserAlertPermission: NotificationPermission | 'unsupported';
+  requestBrowserAlerts: () => Promise<NotificationPermission | 'unsupported'>;
+  sendCustomerNotification: (input: {
+    target: 'all' | 'user';
+    targetUid?: string;
+    title: string;
+    message: string;
+    type?: 'announcement' | 'support';
+    categoryId?: string;
+  }) => Promise<{ ok: boolean; recipientCount?: number; pushedCount?: number; error?: string }>;
 }
 
 const AdminContext = createContext<AdminContextValue | null>(null);
+
+async function fireWebAlertNotification(title: string, body: string): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg?.showNotification) {
+        await reg.showNotification(title, {
+          body,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          tag: `anosh-admin-${Date.now()}`,
+        });
+        return;
+      }
+    }
+    new Notification(title, { body, icon: '/icons/icon-192.png' });
+  } catch {
+    // Ignore browser notification restrictions
+  }
+}
+
+function playAdminAlertTone(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+    setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 350);
+  } catch {
+    // Ignore autoplay audio restrictions prior to gesture
+  }
+}
 
 function normalizeCategories(items?: CategoryMeta[]): CategoryMeta[] {
   const source = items?.length ? items : CATEGORIES_META;
@@ -316,6 +377,18 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   const [language, setLanguage] = useState<AdminLanguage>(initialPrefs.language);
   const [theme, setTheme] = useState<AdminThemeMode>(initialPrefs.theme);
   const [toast, setToast] = useState<AdminToast | null>(null);
+  const [browserAlertPermission, setBrowserAlertPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported',
+  );
+
+  const ordersInitRef = useRef(false);
+  const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const recoveryInitRef = useRef(false);
+  const seenRecoveryIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -479,37 +552,59 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       () => {},
     );
 
+    ordersInitRef.current = false;
+    seenOrderIdsRef.current = new Set();
+    recoveryInitRef.current = false;
+    seenRecoveryIdsRef.current = new Set();
+
     const unsubOrders = onSnapshot(
       query(collection(adminDb, 'orders'), orderBy('createdAt', 'desc')),
       (snap) => {
-        setOrders(
-          snap.docs.map((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const addr = (raw.address as Record<string, unknown>) ?? {};
-            return {
-              id: d.id,
-              orderNumber: String(raw.orderNumber ?? d.id),
-              customerId: String(raw.userId ?? raw.customerId ?? ''),
-              customerName: String(raw.customerName ?? 'Customer'),
-              customerPhone: String(raw.customerPhone ?? ''),
-              city: String(raw.city ?? addr.city ?? 'Bahrain'),
-              addressLine: String(raw.addressLine ?? addr.street ?? ''),
-              items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
-              subtotal: Number(raw.subtotal ?? 0),
-              deliveryFee: Number(raw.deliveryFee ?? 0),
-              total: Number(raw.total ?? 0),
-              paymentMethod: 'cash_on_delivery',
-              deliverySpeed:
-                raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
-              status: normalizeOrderStatus(String(raw.status ?? 'pending')),
-              courierName: String(raw.courierName ?? 'Marcus Vance'),
-              createdAt: String(raw.createdAt ?? new Date().toISOString()),
-              deliveryWindow: String(
-                raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
-              ),
-            };
-          }),
-        );
+        const mapped: Order[] = snap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const addr = (raw.address as Record<string, unknown>) ?? {};
+          return {
+            id: d.id,
+            orderNumber: String(raw.orderNumber ?? d.id),
+            customerId: String(raw.userId ?? raw.customerId ?? ''),
+            customerName: String(raw.customerName ?? 'Customer'),
+            customerPhone: String(raw.customerPhone ?? ''),
+            city: String(raw.city ?? addr.city ?? 'Bahrain'),
+            addressLine: String(raw.addressLine ?? addr.street ?? ''),
+            items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
+            subtotal: Number(raw.subtotal ?? 0),
+            deliveryFee: Number(raw.deliveryFee ?? 0),
+            total: Number(raw.total ?? 0),
+            paymentMethod: 'cash_on_delivery',
+            deliverySpeed:
+              raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
+            status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+            courierName: String(raw.courierName ?? 'Marcus Vance'),
+            createdAt: String(raw.createdAt ?? new Date().toISOString()),
+            deliveryWindow: String(
+              raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
+            ),
+          };
+        });
+        setOrders(mapped);
+
+        if (!ordersInitRef.current) {
+          ordersInitRef.current = true;
+          seenOrderIdsRef.current = new Set(mapped.map((o) => o.id));
+          return;
+        }
+
+        for (const ord of mapped) {
+          if (seenOrderIdsRef.current.has(ord.id)) continue;
+          seenOrderIdsRef.current.add(ord.id);
+          if (ord.status === 'pending') {
+            const title = `New COD Order #${ord.orderNumber}`;
+            const body = `${ord.customerName} • BD ${ord.total.toFixed(2)} (${ord.city})`;
+            pushToast(`${title} • ${body}`, 'crimson');
+            playAdminAlertTone();
+            void fireWebAlertNotification(title, body);
+          }
+        }
       },
       () => {},
     );
@@ -554,6 +649,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
           .filter((d) => d.data().role !== 'admin')
           .map((d) => {
             const raw = d.data() as Record<string, unknown>;
+            const fcmCount = Array.isArray(raw.fcmTokens) ? raw.fcmTokens.length : 0;
+            const expoCount = Array.isArray(raw.expoPushTokens)
+              ? raw.expoPushTokens.length
+              : 0;
             return {
               id: d.id,
               fullName: String(raw.fullName ?? 'Customer'),
@@ -564,6 +663,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
                 raw.addressSummary ?? 'Registered Firebase customer',
               ),
               joinedAt: String(raw.createdAt ?? new Date().toISOString()),
+              notificationsEnabled: raw.notificationsEnabled !== false,
+              pushTokensCount: fcmCount + expoCount,
             };
           });
         setCustomers(
@@ -579,64 +680,80 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         orderBy('createdAt', 'desc'),
       ),
       (snap) => {
-        setRecoveryRequests(
-          snap.docs.map((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const rawStatus = String(raw.status ?? 'pending');
-            const status: RecoveryRequestStatus =
-              rawStatus === 'resolved' || rawStatus === 'dismissed'
-                ? rawStatus
-                : 'pending';
-            return {
-              id: d.id,
-              status,
-              fullName: String(raw.fullName ?? 'Customer'),
-              phone: String(raw.phone ?? ''),
-              oldEmail:
-                typeof raw.oldEmail === 'string' && raw.oldEmail
-                  ? raw.oldEmail
-                  : undefined,
-              requestedNewEmail:
-                typeof raw.requestedNewEmail === 'string' && raw.requestedNewEmail
-                  ? raw.requestedNewEmail
-                  : undefined,
-              notes:
-                typeof raw.notes === 'string' && raw.notes
-                  ? raw.notes
-                  : undefined,
-              matchedUserId:
-                typeof raw.matchedUserId === 'string' && raw.matchedUserId
-                  ? raw.matchedUserId
-                  : undefined,
-              matchedFullName:
-                typeof raw.matchedFullName === 'string' && raw.matchedFullName
-                  ? raw.matchedFullName
-                  : undefined,
-              matchedEmail:
-                typeof raw.matchedEmail === 'string' && raw.matchedEmail
-                  ? raw.matchedEmail
-                  : undefined,
-              matchedPhone:
-                typeof raw.matchedPhone === 'string' && raw.matchedPhone
-                  ? raw.matchedPhone
-                  : undefined,
-              matchedLastOrderNumber:
-                typeof raw.matchedLastOrderNumber === 'string' &&
-                raw.matchedLastOrderNumber
-                  ? raw.matchedLastOrderNumber
-                  : undefined,
-              resolutionNote:
-                typeof raw.resolutionNote === 'string' && raw.resolutionNote
-                  ? raw.resolutionNote
-                  : undefined,
-              resolvedAt:
-                typeof raw.resolvedAt === 'string' && raw.resolvedAt
-                  ? raw.resolvedAt
-                  : undefined,
-              createdAt: String(raw.createdAt ?? new Date().toISOString()),
-            };
-          }),
-        );
+        const mapped: AccountRecoveryRequest[] = snap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const rawStatus = String(raw.status ?? 'pending');
+          const status: RecoveryRequestStatus =
+            rawStatus === 'resolved' || rawStatus === 'dismissed'
+              ? rawStatus
+              : 'pending';
+          return {
+            id: d.id,
+            status,
+            fullName: String(raw.fullName ?? 'Customer'),
+            phone: String(raw.phone ?? ''),
+            oldEmail:
+              typeof raw.oldEmail === 'string' && raw.oldEmail
+                ? raw.oldEmail
+                : undefined,
+            requestedNewEmail:
+              typeof raw.requestedNewEmail === 'string' && raw.requestedNewEmail
+                ? raw.requestedNewEmail
+                : undefined,
+            notes:
+              typeof raw.notes === 'string' && raw.notes
+                ? raw.notes
+                : undefined,
+            matchedUserId:
+              typeof raw.matchedUserId === 'string' && raw.matchedUserId
+                ? raw.matchedUserId
+                : undefined,
+            matchedFullName:
+              typeof raw.matchedFullName === 'string' && raw.matchedFullName
+                ? raw.matchedFullName
+                : undefined,
+            matchedEmail:
+              typeof raw.matchedEmail === 'string' && raw.matchedEmail
+                ? raw.matchedEmail
+                : undefined,
+            matchedPhone:
+              typeof raw.matchedPhone === 'string' && raw.matchedPhone
+                ? raw.matchedPhone
+                : undefined,
+            matchedLastOrderNumber:
+              typeof raw.matchedLastOrderNumber === 'string' &&
+              raw.matchedLastOrderNumber
+                ? raw.matchedLastOrderNumber
+                : undefined,
+            resolutionNote:
+              typeof raw.resolutionNote === 'string' && raw.resolutionNote
+                ? raw.resolutionNote
+                : undefined,
+            resolvedAt:
+              typeof raw.resolvedAt === 'string' && raw.resolvedAt
+                ? raw.resolvedAt
+                : undefined,
+            createdAt: String(raw.createdAt ?? new Date().toISOString()),
+          };
+        });
+        setRecoveryRequests(mapped);
+
+        if (!recoveryInitRef.current) {
+          recoveryInitRef.current = true;
+          seenRecoveryIdsRef.current = new Set(mapped.map((r) => r.id));
+          return;
+        }
+        for (const r of mapped) {
+          if (seenRecoveryIdsRef.current.has(r.id)) continue;
+          seenRecoveryIdsRef.current.add(r.id);
+          if (r.status === 'pending') {
+            const title = `Account Recovery Request`;
+            const body = `${r.fullName} (${r.phone})`;
+            pushToast(`${title}: ${body}`, 'crimson');
+            playAdminAlertTone();
+            void fireWebAlertNotification(title, body);
+          }
+        }
       },
       () => {},
     );
@@ -1157,6 +1274,65 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast],
   );
 
+  const requestBrowserAlerts = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserAlertPermission('unsupported');
+      return 'unsupported' as const;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setBrowserAlertPermission(perm);
+      if (perm === 'granted') {
+        pushToast('Live device order alerts enabled');
+        void fireWebAlertNotification(
+          'Anosh Admin Alerts Enabled',
+          'You will receive live notifications when new COD orders or recovery requests arrive.',
+        );
+      } else if (perm === 'denied') {
+        pushToast(
+          'Browser notifications blocked — enable in site permissions',
+          'crimson',
+        );
+      }
+      return perm;
+    } catch {
+      return browserAlertPermission;
+    }
+  }, [browserAlertPermission, pushToast]);
+
+  const sendCustomerNotification = useCallback(
+    async (input: {
+      target: 'all' | 'user';
+      targetUid?: string;
+      title: string;
+      message: string;
+      type?: 'announcement' | 'support';
+      categoryId?: string;
+    }) => {
+      try {
+        const fn = callAdminFunction<
+          typeof input,
+          { ok: boolean; recipientCount: number; pushedCount: number }
+        >('adminSendNotification');
+        const res = await fn(input);
+        pushToast(
+          `Sent to ${res.data.recipientCount} customer${res.data.recipientCount === 1 ? '' : 's'} (${res.data.pushedCount} push delivered)`,
+        );
+        return {
+          ok: true,
+          recipientCount: res.data.recipientCount,
+          pushedCount: res.data.pushedCount,
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not send notification';
+        pushToast(msg, 'crimson');
+        return { ok: false, error: msg };
+      }
+    },
+    [pushToast],
+  );
+
   const value = useMemo<AdminContextValue>(
     () => ({
       adminUser,
@@ -1214,6 +1390,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       resetDemoData,
       recoverCustomerAccount,
       dismissRecoveryRequest,
+      browserAlertPermission,
+      requestBrowserAlerts,
+      sendCustomerNotification,
     }),
     [
       adminUser,
@@ -1267,6 +1446,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       resetDemoData,
       recoverCustomerAccount,
       dismissRecoveryRequest,
+      browserAlertPermission,
+      requestBrowserAlerts,
+      sendCustomerNotification,
     ],
   );
 

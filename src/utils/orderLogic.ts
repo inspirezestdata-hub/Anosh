@@ -2,6 +2,7 @@ import {
   CartItem,
   DeliveryAddress,
   DeliverySpeed,
+  NotificationType,
   Order,
   OrderItemSnapshot,
   OrderNotification,
@@ -405,6 +406,7 @@ export function buildOrderRecord(input: {
     userId: input.userId,
     orderId: order.id,
     orderNumber: order.orderNumber,
+    type: 'order',
     title: `Order ${order.orderNumber} Pending`,
     message: `We received your Cash on Delivery order (${items.length} item${items.length === 1 ? '' : 's'}) totaling ${formatCurrency(totals.total)}.`,
     status: 'pending',
@@ -413,4 +415,38 @@ export function buildOrderRecord(input: {
   };
 
   return { order, notification };
+}
+
+export type NotificationNavigationTarget =
+  | { kind: 'order'; orderId: string }
+  | { kind: 'support' }
+  | { kind: 'category'; categoryId: ProductCategory }
+  | { kind: 'inbox' };
+
+/**
+ * Resolves the safe screen destination when a customer taps an in-app or OS notification.
+ */
+export function resolveNotificationTarget(input: {
+  orderId?: string | null;
+  orderNumber?: string | null;
+  type?: NotificationType | string | null;
+  categoryId?: ProductCategory | string | null;
+}): NotificationNavigationTarget {
+  const cleanOrderId = String(input.orderId ?? '').trim();
+  if (cleanOrderId) {
+    return { kind: 'order', orderId: cleanOrderId };
+  }
+
+  const cleanType = String(input.type ?? '').trim().toLowerCase();
+  const cleanOrderNum = String(input.orderNumber ?? '').trim().toUpperCase();
+  if (cleanType === 'support' || cleanOrderNum === 'SUPPORT') {
+    return { kind: 'support' };
+  }
+
+  const cleanCategory = String(input.categoryId ?? '').trim();
+  if (cleanCategory) {
+    return { kind: 'category', categoryId: cleanCategory as ProductCategory };
+  }
+
+  return { kind: 'inbox' };
 }

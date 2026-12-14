@@ -25,6 +25,7 @@ import {
   getStockMeta,
   isActiveOrderStatus,
   normalizeOrderStatus,
+  resolveNotificationTarget,
   validateMinimumOrder,
 } from '../utils/orderLogic';
 import {
@@ -286,6 +287,35 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   assert.equal(isActiveOrderStatus('processing'), true);
   assert.equal(isActiveOrderStatus('rejected'), false);
   assert.equal(isActiveOrderStatus('cancelled'), false);
+
+  const orderTarget = resolveNotificationTarget({
+    orderId: 'ord-123',
+    orderNumber: 'AN-2026-1043',
+  });
+  assert.equal(orderTarget.kind, 'order');
+  assert.equal(orderTarget.kind === 'order' ? orderTarget.orderId : '', 'ord-123');
+
+  const supportTarget = resolveNotificationTarget({
+    orderId: '',
+    orderNumber: 'SUPPORT',
+  });
+  assert.equal(supportTarget.kind, 'support');
+
+  const catTarget = resolveNotificationTarget({
+    orderId: '',
+    orderNumber: '',
+    type: 'announcement',
+    categoryId: 'water',
+  });
+  assert.equal(catTarget.kind, 'category');
+  assert.equal(catTarget.kind === 'category' ? catTarget.categoryId : '', 'water');
+
+  const inboxTarget = resolveNotificationTarget({
+    orderId: '',
+    orderNumber: '',
+    type: 'announcement',
+  });
+  assert.equal(inboxTarget.kind, 'inbox');
 });
 
 test('i18n translations provide complete English and Arabic parity across UI and catalog', () => {

@@ -63,7 +63,8 @@ service cloud.firestore {
         allow read: if isOwner(userId) || isAdmin();
         allow update: if isOwner(userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
-        allow create, delete: if isAdmin();
+        allow create: if isAdmin();
+        allow delete: if isOwner(userId) || isAdmin();
       }
     }
 

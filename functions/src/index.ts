@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2/options';
 import {
@@ -15,6 +16,161 @@ setGlobalOptions({ region: 'europe-west1', maxInstances: 10 });
 
 const db = getFirestore();
 const adminAuth = getAuth();
+const adminMessaging = getMessaging();
+
+interface PushPayload {
+  title: string;
+  body: string;
+  data?: Record<string, string>;
+}
+
+const INVALID_FCM_ERROR_CODES = new Set([
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+]);
+
+/**
+ * Delivers native FCM push notifications (and Expo Push fallback) for a user document
+ * when `notificationsEnabled` is not explicitly disabled, pruning stale tokens.
+ */
+async function deliverPushForUserDoc(
+  uid: string,
+  userData: Record<string, unknown> | undefined,
+  payload: PushPayload,
+): Promise<{ delivered: number; skippedDisabled?: boolean }> {
+  if (!userData || userData.notificationsEnabled === false) {
+    return { delivered: 0, skippedDisabled: true };
+  }
+
+  const fcmTokens = Array.isArray(userData.fcmTokens)
+    ? Array.from(
+        new Set(
+          userData.fcmTokens.filter(
+            (t): t is string => typeof t === 'string' && t.trim().length > 0,
+          ),
+        ),
+      )
+    : [];
+
+  const expoPushTokens = Array.isArray(userData.expoPushTokens)
+    ? Array.from(
+        new Set(
+          userData.expoPushTokens.filter(
+            (t): t is string =>
+              typeof t === 'string' && t.startsWith('ExponentPushToken['),
+          ),
+        ),
+      )
+    : [];
+
+  if (fcmTokens.length === 0 && expoPushTokens.length === 0) {
+    return { delivered: 0 };
+  }
+
+  const stringData: Record<string, string> = {};
+  if (payload.data) {
+    for (const [k, v] of Object.entries(payload.data)) {
+      stringData[k] = String(v ?? '');
+    }
+  }
+
+  let delivered = 0;
+
+  if (fcmTokens.length > 0) {
+    try {
+      const fcmRes = await adminMessaging.sendEachForMulticast({
+        tokens: fcmTokens,
+        notification: {
+          title: payload.title,
+          body: payload.body,
+        },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'anosh_orders',
+            color: '#9E1B2A',
+            sound: 'default',
+          },
+        },
+        apns: {
+          payload: {
+            aps: {
+              sound: 'default',
+            },
+          },
+        },
+        data: stringData,
+      });
+
+      delivered += fcmRes.successCount;
+
+      const deadFcmTokens: string[] = [];
+      fcmRes.responses.forEach((resp, idx) => {
+        if (!resp.success && resp.error?.code && INVALID_FCM_ERROR_CODES.has(resp.error.code)) {
+          deadFcmTokens.push(fcmTokens[idx]);
+        }
+      });
+      if (deadFcmTokens.length > 0) {
+        await db
+          .collection('users')
+          .doc(uid)
+          .update({ fcmTokens: FieldValue.arrayRemove(...deadFcmTokens) })
+          .catch(() => {});
+      }
+    } catch (err) {
+      console.error(`FCM send failed for user ${uid}:`, err);
+    }
+  }
+
+  if (delivered === 0 && expoPushTokens.length > 0) {
+    try {
+      const res = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(
+          expoPushTokens.map((to) => ({
+            to,
+            title: payload.title,
+            body: payload.body,
+            sound: 'default',
+            priority: 'high',
+            channelId: 'anosh_orders',
+            data: stringData,
+          })),
+        ),
+      });
+      if (res.ok) {
+        delivered += expoPushTokens.length;
+      }
+    } catch (err) {
+      console.error(`Expo push fallback failed for user ${uid}:`, err);
+    }
+  }
+
+  return { delivered };
+}
+
+async function sendPushToUser(
+  uid: string,
+  payload: PushPayload,
+): Promise<{ delivered: number; skippedDisabled?: boolean }> {
+  if (!uid) return { delivered: 0 };
+  try {
+    const userSnap = await db.collection('users').doc(uid).get();
+    if (!userSnap.exists) return { delivered: 0 };
+    return await deliverPushForUserDoc(
+      uid,
+      userSnap.data() as Record<string, unknown>,
+      payload,
+    );
+  } catch (err) {
+    console.error(`sendPushToUser failed for ${uid}:`, err);
+    return { delivered: 0 };
+  }
+}
 
 // Allow public HTTP access to Cloud Run so browser CORS preflights reach
 // Firebase callable handlers (which enforce auth & admin roles internally).
@@ -393,6 +549,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       userId: uid,
       orderId: orderRef.id,
       orderNumber,
+      type: 'order',
       title: `Order ${orderNumber} Pending`,
       message: `We received your Cash on Delivery order (${orderItems.length} item${orderItems.length === 1 ? '' : 's'}) totaling BD ${total.toFixed(2)}.`,
       status: 'pending' as OrderStatus,
@@ -419,7 +576,20 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
   }
 
   const emailPayload: NewOrderEmailPayload = result.order;
-  const emailNotification = await sendNewOrderAdminEmail(emailPayload);
+  const [emailNotification] = await Promise.all([
+    sendNewOrderAdminEmail(emailPayload),
+    sendPushToUser(uid, {
+      title: result.notification.title,
+      body: result.notification.message,
+      data: {
+        notificationId: result.notification.id,
+        orderId: result.order.id,
+        orderNumber: result.order.orderNumber,
+        type: 'order',
+        status: 'pending',
+      },
+    }),
+  ]);
   await db
     .collection('orders')
     .doc(result.order.id)
@@ -457,7 +627,7 @@ export const cancelOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
 
   const iso = new Date().toISOString();
 
-  await db.runTransaction(async (tx) => {
+  const cancelNotify = await db.runTransaction(async (tx) => {
     const orderRef = db.collection('orders').doc(orderId);
     const orderSnap = await tx.get(orderRef);
     if (!orderSnap.exists) {
@@ -524,19 +694,45 @@ export const cancelOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
         .doc(order.userId)
         .collection('notifications')
         .doc();
+      const title = `Order ${orderNum} Cancelled`;
+      const message =
+        'Your order was cancelled before dispatch and stock was released.';
       tx.set(notifRef, {
         id: notifRef.id,
         userId: order.userId,
         orderId: orderRef.id,
         orderNumber: orderNum,
-        title: `Order ${orderNum} Cancelled`,
-        message: 'Your order was cancelled before dispatch and stock was released.',
+        type: 'order',
+        title,
+        message,
         status: 'cancelled',
         createdAt: iso,
         read: false,
       });
+      return {
+        userId: String(order.userId),
+        notifId: notifRef.id,
+        orderNum,
+        title,
+        message,
+      };
     }
+    return null;
   });
+
+  if (cancelNotify) {
+    await sendPushToUser(cancelNotify.userId, {
+      title: cancelNotify.title,
+      body: cancelNotify.message,
+      data: {
+        notificationId: cancelNotify.notifId,
+        orderId,
+        orderNumber: cancelNotify.orderNum,
+        type: 'order',
+        status: 'cancelled',
+      },
+    });
+  }
 
   return { ok: true };
 });
@@ -561,7 +757,7 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
   const iso = new Date().toISOString();
   const meta = CUSTOMER_STEP_META[nextStatus];
 
-  await db.runTransaction(async (tx) => {
+  const statusNotify = await db.runTransaction(async (tx) => {
     const orderRef = db.collection('orders').doc(orderId);
     const orderSnap = await tx.get(orderRef);
     if (!orderSnap.exists) {
@@ -640,19 +836,43 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
         .doc(order.userId)
         .collection('notifications')
         .doc();
+      const title = `Order ${orderNum}: ${meta.title}`;
       tx.set(notifRef, {
         id: notifRef.id,
         userId: order.userId,
         orderId: orderRef.id,
         orderNumber: orderNum,
-        title: `Order ${orderNum}: ${meta.title}`,
+        type: 'order',
+        title,
         message: meta.description,
         status: nextStatus,
         createdAt: iso,
         read: false,
       });
+      return {
+        userId: String(order.userId),
+        notifId: notifRef.id,
+        orderNum,
+        title,
+        message: meta.description,
+      };
     }
+    return null;
   });
+
+  if (statusNotify) {
+    await sendPushToUser(statusNotify.userId, {
+      title: statusNotify.title,
+      body: statusNotify.message,
+      data: {
+        notificationId: statusNotify.notifId,
+        orderId,
+        orderNumber: statusNotify.orderNum,
+        type: 'order',
+        status: nextStatus,
+      },
+    });
+  }
 
   return { ok: true, status: nextStatus };
 });
@@ -950,18 +1170,32 @@ export const adminRecoverUserAccount = onCall(
     );
 
     const notifRef = userRef.collection('notifications').doc();
+    const supportTitle = 'Account Access Restored';
+    const supportMsg = temporaryPassword
+      ? 'Anosh Support reset your sign-in access. Open Profile to set your new personal password.'
+      : `Your Anosh sign-in email was updated to ${effectiveEmail}.`;
     await notifRef.set({
       id: notifRef.id,
       userId: targetUid,
       orderId: '',
       orderNumber: 'SUPPORT',
-      title: 'Account Access Restored',
-      message: temporaryPassword
-        ? 'Anosh Support reset your sign-in access. Open Profile to set your new personal password.'
-        : `Your Anosh sign-in email was updated to ${effectiveEmail}.`,
+      type: 'support',
+      title: supportTitle,
+      message: supportMsg,
       status: 'accepted',
       createdAt: iso,
       read: false,
+    });
+
+    await sendPushToUser(targetUid, {
+      title: supportTitle,
+      body: supportMsg,
+      data: {
+        notificationId: notifRef.id,
+        orderId: '',
+        orderNumber: 'SUPPORT',
+        type: 'support',
+      },
     });
 
     if (requestId) {
@@ -994,6 +1228,155 @@ export const adminRecoverUserAccount = onCall(
       uid: targetUid,
       email: effectiveEmail,
       passwordReset: Boolean(temporaryPassword),
+    };
+  },
+);
+
+/**
+ * Admin-only callable to send an in-app inbox notification and native push
+ * notification (FCM/Expo) to one customer or broadcast to all customers.
+ */
+export const adminSendNotification = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+
+    const target = request.data?.target === 'user' ? 'user' : 'all';
+    const targetUid = String(request.data?.targetUid ?? '').trim();
+    const title = String(request.data?.title ?? '').trim().slice(0, 120);
+    const message = String(request.data?.message ?? '').trim().slice(0, 500);
+    const notifType =
+      request.data?.type === 'support' ? 'support' : 'announcement';
+    const categoryId = String(request.data?.categoryId ?? '').trim();
+
+    if (!title || !message) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Notification title and message are required.',
+      );
+    }
+
+    const iso = new Date().toISOString();
+
+    if (target === 'user') {
+      if (!targetUid) {
+        throw new HttpsError(
+          'invalid-argument',
+          'Target customer ID is required.',
+        );
+      }
+      const userRef = db.collection('users').doc(targetUid);
+      const userSnap = await userRef.get();
+      if (!userSnap.exists) {
+        throw new HttpsError('not-found', 'Customer account not found.');
+      }
+
+      const notifRef = userRef.collection('notifications').doc();
+      await notifRef.set({
+        id: notifRef.id,
+        userId: targetUid,
+        orderId: '',
+        orderNumber: notifType === 'support' ? 'SUPPORT' : '',
+        type: notifType,
+        ...(categoryId ? { categoryId } : {}),
+        title,
+        message,
+        status: 'accepted',
+        createdAt: iso,
+        read: false,
+      });
+
+      const pushRes = await deliverPushForUserDoc(
+        targetUid,
+        userSnap.data() as Record<string, unknown>,
+        {
+          title,
+          body: message,
+          data: {
+            notificationId: notifRef.id,
+            orderId: '',
+            orderNumber: notifType === 'support' ? 'SUPPORT' : '',
+            type: notifType,
+            categoryId,
+          },
+        },
+      );
+
+      return {
+        ok: true,
+        recipientCount: 1,
+        pushedCount: pushRes.delivered > 0 ? 1 : 0,
+      };
+    }
+
+    // Broadcast to all registered customer accounts
+    const usersSnap = await db.collection('users').get();
+    const targetDocs = usersSnap.docs.filter((d) => {
+      if (d.id.startsWith('demo')) return false;
+      const role = d.data()?.role;
+      return !role || role === 'customer';
+    });
+
+    let recipientCount = 0;
+    const notifRecords: Array<{
+      uid: string;
+      userData: Record<string, unknown>;
+      notifId: string;
+    }> = [];
+
+    for (let i = 0; i < targetDocs.length; i += 350) {
+      const chunk = targetDocs.slice(i, i + 350);
+      const batch = db.batch();
+      for (const userDoc of chunk) {
+        const notifRef = userDoc.ref.collection('notifications').doc();
+        batch.set(notifRef, {
+          id: notifRef.id,
+          userId: userDoc.id,
+          orderId: '',
+          orderNumber: '',
+          type: notifType,
+          ...(categoryId ? { categoryId } : {}),
+          title,
+          message,
+          status: 'accepted',
+          createdAt: iso,
+          read: false,
+        });
+        notifRecords.push({
+          uid: userDoc.id,
+          userData: userDoc.data() as Record<string, unknown>,
+          notifId: notifRef.id,
+        });
+        recipientCount += 1;
+      }
+      await batch.commit();
+    }
+
+    const pushResults = await Promise.allSettled(
+      notifRecords.map((rec) =>
+        deliverPushForUserDoc(rec.uid, rec.userData, {
+          title,
+          body: message,
+          data: {
+            notificationId: rec.notifId,
+            orderId: '',
+            orderNumber: '',
+            type: notifType,
+            categoryId,
+          },
+        }),
+      ),
+    );
+
+    const pushedCount = pushResults.reduce((acc, r) => {
+      if (r.status === 'fulfilled' && r.value.delivered > 0) return acc + 1;
+      return acc;
+    }, 0);
+
+    return {
+      ok: true,
+      recipientCount,
+      pushedCount,
     };
   },
 );

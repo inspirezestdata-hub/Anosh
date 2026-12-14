@@ -47,7 +47,15 @@
           "backgroundColor": "#D80A0D"
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#9E1B2A",
+          "defaultChannel": "anosh_orders"
+        }
+      ]
     ],
     "web": {
       "favicon": "./assets/favicon.png"

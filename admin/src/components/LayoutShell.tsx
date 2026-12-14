@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  BellRing,
   Download,
   Globe,
   LayoutDashboard,
@@ -13,6 +14,7 @@ import {
   Package,
   RotateCcw,
   Search,
+  Send,
   ShoppingBag,
   Smartphone,
   Sun,
@@ -32,7 +34,8 @@ interface NavItem {
     | 'navCategories'
     | 'navProducts'
     | 'navBanners'
-    | 'navCustomers';
+    | 'navCustomers'
+    | 'navNotifications';
   icon: React.FC<{ className?: string }>;
 }
 
@@ -43,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'products', labelKey: 'navProducts', icon: Package },
   { id: 'banners', labelKey: 'navBanners', icon: Megaphone },
   { id: 'customers', labelKey: 'navCustomers', icon: Users },
+  { id: 'notifications', labelKey: 'navNotifications', icon: Send },
 ];
 
 export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
@@ -59,9 +63,12 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
     toggleTheme,
     t,
     categories,
+    orders,
     activePipelineCount,
     pendingRecoveryCount,
     lowStockAlerts,
+    browserAlertPermission,
+    requestBrowserAlerts,
     exportSnapshot,
     resetDemoData,
     adminUser,
@@ -72,6 +79,10 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
+
+  const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const totalAlertCount =
+    pendingOrders.length + pendingRecoveryCount + lowStockAlerts.length;
 
   const { isInstalled, isIos, triggerInstall } = usePwaInstall();
 
@@ -304,19 +315,19 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {/* Low Stock Alert Dropdown */}
+                {/* Operations Alert Center Dropdown */}
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() => setAlertsOpen((o) => !o)}
-                    aria-label="Inventory alerts"
+                    aria-label="Operations alerts"
                     aria-expanded={alertsOpen}
                     className="relative inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] transition hover:bg-[#F1F5F9] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white dark:hover:bg-[#253352]"
                   >
                     <Bell className="h-4 w-4" />
-                    {lowStockAlerts.length > 0 ? (
+                    {totalAlertCount > 0 ? (
                       <span className="tabular-nums absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#D62839] px-1 text-[10px] font-bold text-white">
-                        {lowStockAlerts.length}
+                        {totalAlertCount}
                       </span>
                     ) : null}
                   </button>
@@ -328,48 +339,149 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
                         onClick={() => setAlertsOpen(false)}
                         aria-hidden="true"
                       />
-                      <div className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-[#E2E8F0] bg-white p-3 shadow-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-80 dark:border-[#273552] dark:bg-[#1E2A45]">
-                      <div className="mb-2 flex items-center justify-between border-b border-[#E2E8F0] pb-2 dark:border-[#273552]">
+                      <div className="fixed inset-x-3 top-14 z-50 rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-96 dark:border-[#273552] dark:bg-[#1E2A45]">
+                      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5 dark:border-[#273552]">
                         <span className="flex items-center gap-1.5 text-xs font-bold text-[#9E1B2A] dark:text-[#FF8FA3]">
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          {t('lowStockTitle')} ({lowStockAlerts.length})
+                          <BellRing className="h-3.5 w-3.5" />
+                          {t('alertsTitle')} ({totalAlertCount})
                         </span>
                         <button
                           type="button"
                           onClick={() => {
                             setAlertsOpen(false);
-                            setSection('products');
+                            setSection('notifications');
                           }}
-                          className="cursor-pointer text-xs font-semibold text-[#0284C7] hover:underline"
+                          className="cursor-pointer rounded-full bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-bold text-[#0369A1] hover:bg-[#E0F2FE] dark:bg-[#151E32] dark:text-[#38BDF8]"
                         >
-                          {t('viewAll')}
+                          {t('navNotifications')}
                         </button>
                       </div>
-                      <div className="max-h-60 space-y-2 overflow-y-auto">
-                        {lowStockAlerts.length === 0 ? (
-                          <p className="py-3 text-center text-xs text-[#64748B]">
-                            All SKUs are healthy (&gt; 5 units).
-                          </p>
-                        ) : (
-                          lowStockAlerts.map((item) => (
-                            <div
-                              key={item.variation.id}
-                              className="flex items-center justify-between gap-2 rounded-xl bg-[#FAFAFC] px-2.5 py-2 text-xs dark:bg-[#151E32]"
+
+                      {browserAlertPermission !== 'unsupported' ? (
+                        <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#F8FAFC] px-2.5 py-2 text-[11px] dark:bg-[#151E32]">
+                          <span className="font-semibold text-[#475569] dark:text-[#CBD5E1]">
+                            {browserAlertPermission === 'granted'
+                              ? t('liveAlertsActive')
+                              : 'Desktop/Mobile Push'}
+                          </span>
+                          {browserAlertPermission !== 'granted' ? (
+                            <button
+                              type="button"
+                              onClick={() => void requestBrowserAlerts()}
+                              className="cursor-pointer rounded-lg bg-[#0E3B66] px-2 py-1 text-[10px] font-bold text-white"
                             >
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold text-[#0F172A] dark:text-white">
-                                  {item.productName}
-                                </p>
-                                <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                                  {item.variation.sku} • {item.variation.sizeLabel}
-                                </p>
-                              </div>
-                              <span className="tabular-nums shrink-0 rounded-full bg-[#FEE2E2] px-2 py-0.5 font-bold text-[#991B1B]">
-                                {item.variation.stock} {t('unitsLeft')}
+                              {t('enableLiveAlerts')}
+                            </button>
+                          ) : (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              ON
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <div className="max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+                        {pendingOrders.length > 0 ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between px-1 text-[11px] font-bold text-[#0369A1] dark:text-[#38BDF8]">
+                              <span>
+                                {t('pendingOrdersAlertLabel')} ({pendingOrders.length})
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAlertsOpen(false);
+                                  setSection('orders');
+                                }}
+                                className="cursor-pointer hover:underline"
+                              >
+                                {t('viewAll')}
+                              </button>
                             </div>
-                          ))
-                        )}
+                            {pendingOrders.slice(0, 4).map((ord) => (
+                              <button
+                                key={ord.id}
+                                type="button"
+                                onClick={() => {
+                                  setAlertsOpen(false);
+                                  setSection('orders');
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-[#EFF6FF] px-2.5 py-2 text-left text-xs transition hover:bg-[#E0F2FE] dark:bg-[#151E32]"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-bold text-[#0F172A] dark:text-white">
+                                    #{ord.orderNumber} • {ord.customerName}
+                                  </p>
+                                  <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                                    {ord.items.length} items • {ord.city}
+                                  </p>
+                                </div>
+                                <span className="tabular-nums shrink-0 rounded-full bg-[#0E3B66] px-2 py-0.5 font-bold text-white">
+                                  BD {ord.total.toFixed(2)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {pendingRecoveryCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAlertsOpen(false);
+                              setSection('customers');
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-[#FEF3C7] px-2.5 py-2 text-left text-xs font-semibold text-[#92400E]"
+                          >
+                            <span>{t('recoveryAlertLabel')}</span>
+                            <span className="tabular-nums rounded-full bg-[#D97706] px-2 py-0.5 text-[11px] font-bold text-white">
+                              {pendingRecoveryCount}
+                            </span>
+                          </button>
+                        ) : null}
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between px-1">
+                            <span className="flex items-center gap-1 text-[11px] font-bold text-[#9E1B2A] dark:text-[#FF8FA3]">
+                              <AlertTriangle className="h-3 w-3" />
+                              {t('lowStockTitle')} ({lowStockAlerts.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAlertsOpen(false);
+                                setSection('products');
+                              }}
+                              className="cursor-pointer text-[11px] font-semibold text-[#0284C7] hover:underline"
+                            >
+                              {t('viewAll')}
+                            </button>
+                          </div>
+                          {lowStockAlerts.length === 0 ? (
+                            <p className="py-2 text-center text-xs text-[#64748B]">
+                              All SKUs are healthy (&gt; 5 units).
+                            </p>
+                          ) : (
+                            lowStockAlerts.map((item) => (
+                              <div
+                                key={item.variation.id}
+                                className="flex items-center justify-between gap-2 rounded-xl bg-[#FAFAFC] px-2.5 py-2 text-xs dark:bg-[#151E32]"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-[#0F172A] dark:text-white">
+                                    {item.productName}
+                                  </p>
+                                  <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                                    {item.variation.sku} • {item.variation.sizeLabel}
+                                  </p>
+                                </div>
+                                <span className="tabular-nums shrink-0 rounded-full bg-[#FEE2E2] px-2 py-0.5 font-bold text-[#991B1B]">
+                                  {item.variation.stock} {t('unitsLeft')}
+                                </span>
+                              </div>
+                            ))
+                          )}
+                        </div>
                       </div>
                       </div>
                     </>
@@ -466,7 +578,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           className={`relative flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-bold transition ${
-            section === 'banners' || section === 'customers'
+            section === 'banners' ||
+            section === 'customers' ||
+            section === 'notifications'
               ? 'text-[#9E1B2A] dark:text-[#FF8FA3]'
               : 'text-[#64748B] dark:text-[#94A3B8]'
           }`}
