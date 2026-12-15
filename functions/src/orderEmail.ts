@@ -37,6 +37,7 @@ export interface NewOrderEmailPayload {
   subtotal: number;
   deliveryFee: number;
   discount: number;
+  firstOrderDiscount?: number;
   total: number;
   createdAt: string;
   address: OrderEmailAddress;
@@ -55,6 +56,17 @@ export interface RecoveryRequestEmailPayload {
   matchedPhone?: string | null;
   matchedLastOrderNumber?: string | null;
   createdAt: string;
+}
+
+export interface CancellationRequestEmailPayload {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  total: number;
+  currentStatus: string;
+  requestedAt: string;
 }
 
 export interface EmailSendResult {
@@ -155,6 +167,9 @@ export function buildOrderEmailContent(order: NewOrderEmailPayload): {
     `Subtotal: ${formatBhd(order.subtotal)}`,
     `Delivery Fee: ${order.deliveryFee === 0 ? 'FREE' : formatBhd(order.deliveryFee)}`,
     order.discount > 0 ? `Pack Savings: ${formatBhd(order.discount)}` : '',
+    (order.firstOrderDiscount ?? 0) > 0
+      ? `First Order Discount: -${formatBhd(order.firstOrderDiscount ?? 0)}`
+      : '',
     `Total COD Due: ${formatBhd(order.total)}`,
     ``,
     `Manage Order in Admin Console: ${ADMIN_PORTAL_URL}`,
@@ -251,6 +266,14 @@ export function buildOrderEmailContent(order: NewOrderEmailPayload): {
             ? `<tr>
                 <td style="padding:4px 0;color:#0284c7;">Pack Savings</td>
                 <td style="padding:4px 0;text-align:right;color:#0284c7;font-weight:600;">-${escapeHtml(formatBhd(order.discount))}</td>
+              </tr>`
+            : ''
+        }
+        ${
+          (order.firstOrderDiscount ?? 0) > 0
+            ? `<tr>
+                <td style="padding:4px 0;color:#16a34a;font-weight:700;">First Order Discount</td>
+                <td style="padding:4px 0;text-align:right;color:#16a34a;font-weight:700;">-${escapeHtml(formatBhd(order.firstOrderDiscount ?? 0))}</td>
               </tr>`
             : ''
         }
@@ -459,5 +482,60 @@ export async function sendAccountRecoveryAdminEmail(
     html,
     replyTo: req.requestedNewEmail || undefined,
     logLabel: `Recovery ${req.id}`,
+  });
+}
+
+/**
+ * Notifies `anoshtrading@gmail.com` when a customer requests cancellation of an active order.
+ * Never throws.
+ */
+export async function sendCancellationRequestAdminEmail(
+  req: CancellationRequestEmailPayload,
+): Promise<EmailSendResult> {
+  const formattedTime = formatOrderTimestamp(req.requestedAt);
+  const subject = `[CANCELLATION REQUEST] Order #${req.orderNumber} (${formatBhd(req.total)})`;
+  const text = [
+    `CUSTOMER ORDER CANCELLATION REQUEST`,
+    `Order Number: #${req.orderNumber}`,
+    `Current Status: ${req.currentStatus}`,
+    `Requested At: ${formattedTime} (Bahrain Time)`,
+    `Customer: ${req.customerName}`,
+    `Phone: ${req.customerPhone}`,
+    `Total (COD): ${formatBhd(req.total)}`,
+    ``,
+    `Open Admin Console -> Orders to review and cancel this order: ${ADMIN_PORTAL_URL}`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <div style="background:#b45309;padding:20px 24px;color:#ffffff;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;opacity:0.9;">Anosh Trading W.L.L &bull; Cancellation Request</div>
+      <h1 style="margin:6px 0 4px;font-size:20px;">Order #${escapeHtml(req.orderNumber)} Cancellation in Review</h1>
+      <div style="font-size:13px;opacity:0.9;">Requested ${escapeHtml(formattedTime)} (Bahrain)</div>
+    </div>
+    <div style="padding:20px 24px;font-size:13px;line-height:1.55;">
+      <p style="margin:0 0 10px;"><strong>Customer:</strong> ${escapeHtml(req.customerName)}</p>
+      <p style="margin:0 0 10px;"><strong>Phone:</strong> ${escapeHtml(req.customerPhone)}</p>
+      <p style="margin:0 0 10px;"><strong>Current Status:</strong> ${escapeHtml(req.currentStatus)}</p>
+      <p style="margin:0 0 14px;"><strong>Order Total (COD):</strong> ${escapeHtml(formatBhd(req.total))}</p>
+      <div style="text-align:center;margin-top:16px;">
+        <a href="${ADMIN_PORTAL_URL}" style="display:inline-block;background:#9e1b2a;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 22px;border-radius:10px;">
+          Review &amp; Cancel in Admin Console
+        </a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return deliverStoreAdminEmail({
+    fromLabel: 'Anosh Orders',
+    subject,
+    text,
+    html,
+    replyTo: req.customerEmail || undefined,
+    logLabel: `CancelReq ${req.orderNumber}`,
   });
 }

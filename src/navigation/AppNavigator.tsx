@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import {
   createNavigationContainerRef,
@@ -9,9 +9,8 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { AnoshLogo } from '../components/AnoshLogo';
+import { InitialLoadingScreen } from '../components/InitialLoadingScreen';
 import { LiquidGlassTabBar } from '../components/LiquidGlassTabBar';
-import { FloatingBob } from '../components/Motion';
 import { useApp } from '../context/AppContext';
 import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -32,7 +31,6 @@ import { ManageAddressesScreen } from '../screens/profile/ManageAddressesScreen'
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
-import { FONTS } from '../theme/tokens';
 import {
   AuthStackParamList,
   MainTabParamList,
@@ -125,7 +123,6 @@ const MainTabsNavigator: React.FC = () => {
 export const AppNavigator: React.FC = () => {
   const { isHydrated, currentUser, markNotificationRead } = useApp();
   const { colors, isDark } = useTheme();
-  const { t } = useLanguage();
   const handledNotifResponsesRef = useRef<Set<string>>(new Set());
 
   const routeFromNotificationResponse = useCallback(
@@ -202,19 +199,7 @@ export const AppNavigator: React.FC = () => {
   }, [currentUser, isHydrated, routeFromNotificationResponse]);
 
   if (!isHydrated) {
-    return (
-      <View style={[styles.splash, { backgroundColor: colors.primary }]}>
-        <FloatingBob amplitude={6} duration={2200}>
-          <AnoshLogo size="lg" showTagline onDarkBg />
-        </FloatingBob>
-        <ActivityIndicator
-          size="large"
-          color="#FFFFFF"
-          style={styles.loader}
-        />
-        <Text style={styles.loadingText}>{t('splash.loading')}</Text>
-      </View>
-    );
+    return <InitialLoadingScreen />;
   }
 
   const navTheme = isDark
@@ -285,22 +270,3 @@ export const AppNavigator: React.FC = () => {
     </NavigationContainer>
   );
 };
-
-const styles = StyleSheet.create({
-  splash: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  loader: {
-    marginTop: 28,
-  },
-  loadingText: {
-    fontFamily: FONTS.bodyMedium,
-    color: '#FFE4E6',
-    fontSize: 13.5,
-    fontWeight: '500',
-    marginTop: 12,
-  },
-});

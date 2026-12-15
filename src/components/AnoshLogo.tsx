@@ -64,7 +64,7 @@ export const AnoshLogo: React.FC<AnoshLogoProps> = ({
               { color: onDarkBg ? '#FFE4E6' : colors.textSecondary },
             ]}
           >
-            Pure Hydration, Delivered
+            Everyday Essentials, Delivered
           </Text>
         ) : null}
       </View>

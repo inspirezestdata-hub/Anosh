@@ -46,6 +46,7 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
     addresses,
     defaultAddress,
     cart,
+    isFirstOrderEligible,
     products,
     placeOrder,
   } = useApp();
@@ -79,8 +80,14 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
   const activeAddress =
     addresses.find((a) => a.id === selectedAddressId) ?? defaultAddress ?? null;
   const checkoutTotals = useMemo(
-    () => calculateCartTotals(cart, products, deliverySpeed),
-    [cart, products, deliverySpeed],
+    () =>
+      calculateCartTotals(
+        cart,
+        products,
+        deliverySpeed,
+        isFirstOrderEligible,
+      ),
+    [cart, products, deliverySpeed, isFirstOrderEligible],
   );
   const isBelowMinimum = checkoutTotals.subtotal < MIN_ORDER_AMOUNT;
   const remainingForMinimum = Math.max(
@@ -960,6 +967,24 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
                       style={[styles.billVal, { color: colors.textPrimary }]}
                     />
                   </View>
+
+                  {checkoutTotals.firstOrderDiscount > 0 ? (
+                    <View style={styles.billRow}>
+                      <Text
+                        style={[
+                          styles.billLabel,
+                          { color: colors.success, fontWeight: '700' },
+                        ]}
+                      >
+                        {t('cart.firstOrderDiscount')}
+                      </Text>
+                      <RiyalPrice
+                        amount={checkoutTotals.firstOrderDiscount}
+                        prefix="-"
+                        style={[styles.billVal, { color: colors.success }]}
+                      />
+                    </View>
+                  ) : null}
 
                   <View
                     style={[

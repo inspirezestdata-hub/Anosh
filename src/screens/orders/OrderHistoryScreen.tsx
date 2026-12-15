@@ -8,6 +8,7 @@ import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import { getGlassTabClearance } from '../../components/LiquidGlassTabBar';
 import {
   FocusReveal,
@@ -23,8 +24,10 @@ import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { MainTabParamList, OrderStatus, RootStackParamList } from '../../types';
 import {
+  canCustomerCancelOrder,
   getOrderStatusLabel,
   isActiveOrderStatus,
+  isCancellationInReview,
   ORDER_STEPS,
 } from '../../utils/orderLogic';
 import {
@@ -45,8 +48,10 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
   const { t, getOrderStatusText } = useLanguage();
   const insets = useSafeAreaInsets();
-  const { orders, unreadNotificationCount, wishlist, reorder } = useApp();
+  const { orders, unreadNotificationCount, wishlist, cancelOrder, reorder } = useApp();
   const { refreshControl } = usePullToRefresh();
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const activeOrders = useMemo(
     () => orders.filter((o) => isActiveOrderStatus(o.status)),
@@ -75,6 +80,11 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
     }
     return pastOrders.filter((o) => o.status === historyFilter);
   }, [pastOrders, historyFilter]);
+
+  const cancelTargetOrder = useMemo(
+    () => orders.find((o) => o.id === cancelTargetId) ?? null,
+    [cancelTargetId, orders],
+  );
 
   const getStepIndex = (status: OrderStatus): number => {
     const idx = ORDER_STEPS.findIndex((s) => s.status === status);
@@ -574,18 +584,6 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                         {order.estimatedDelivery} • Cash or BenefitPay
                       </Text>
                     </View>
-                    <AnoshButton
-                      label="Track"
-                      icon="navigate-outline"
-                      compact
-                      fullWidth={false}
-                      pill
-                      onPress={() =>
-                        navigation.navigate('OrderTracking', {
-                          orderId: order.id,
-                        })
-                      }
-                    />
                   </View>
 
                   {/* Items Footer */}
@@ -601,6 +599,65 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                         .map((i) => `${i.quantity}× ${i.productName}`)
                         .join(' • ')}
                     </Text>
+                  </View>
+
+                  {isCancellationInReview(order) ? (
+                    <View
+                      style={[
+                        styles.cancelReviewBanner,
+                        {
+                          backgroundColor: '#FEF3C7',
+                          borderColor: '#F59E0B',
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="time-outline"
+                        size={17}
+                        color="#B45309"
+                        accessible={false}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.cancelReviewTitle}>
+                          {t('orders.cancellationInReview')}
+                        </Text>
+                        <Text style={styles.cancelReviewSub}>
+                          {t('orders.cancellationInReviewSub')}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {/* Active Order Actions */}
+                  <View style={styles.activeActionsRow}>
+                    {canCustomerCancelOrder(
+                      order.status,
+                      order.cancellationRequested,
+                    ) ? (
+                      <View style={styles.activeActionCell}>
+                        <AnoshButton
+                          label={t('tracking.cancelOrder')}
+                          icon="close-circle-outline"
+                          variant="softDanger"
+                          compact
+                          pill
+                          onPress={() => setCancelTargetId(order.id)}
+                        />
+                      </View>
+                    ) : null}
+                    <View style={styles.activeActionCell}>
+                      <AnoshButton
+                        label={t('orders.track')}
+                        icon="navigate-outline"
+                        compact
+                        pill
+                        onPress={() =>
+                          navigation.navigate('OrderTracking', {
+                            orderId: order.id,
+                          })
+                        }
+                      />
+                    </View>
                   </View>
                 </View>
               );
@@ -821,6 +878,30 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
         </RevealView>
       </ScrollView>
       </FocusReveal>
+
+      <ConfirmModal
+        visible={Boolean(cancelTargetOrder)}
+        title={t('tracking.cancelTitle')}
+        message={t('tracking.cancelMsg', {
+          orderNumber: cancelTargetOrder?.orderNumber ?? '',
+        })}
+        confirmLabel={t('tracking.cancelConfirm')}
+        cancelLabel={t('common.cancel')}
+        tone="red"
+        icon="alert-circle-outline"
+        loading={cancelling}
+        onCancel={() => setCancelTargetId(null)}
+        onConfirm={async () => {
+          if (!cancelTargetOrder || cancelling) return;
+          setCancelling(true);
+          try {
+            await cancelOrder(cancelTargetOrder.id);
+          } finally {
+            setCancelling(false);
+            setCancelTargetId(null);
+          }
+        }}
+      />
     </SafeScreen>
   );
 };
@@ -1069,6 +1150,35 @@ const styles = StyleSheet.create({
   activeItemsText: {
     fontFamily: FONTS.body,
     fontSize: 12.5,
+  },
+  activeActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 2,
+  },
+  cancelReviewBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  cancelReviewTitle: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12.5,
+    color: '#92400E',
+  },
+  cancelReviewSub: {
+    fontFamily: FONTS.body,
+    fontSize: 11.5,
+    color: '#B45309',
+    marginTop: 1,
+  },
+  activeActionCell: {
+    flex: 1,
   },
   historyFilterRow: {
     flexDirection: 'row',

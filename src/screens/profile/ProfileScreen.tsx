@@ -37,6 +37,10 @@ import {
   RootStackParamList,
 } from '../../types';
 import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
+import {
+  formatStoreTelUrl,
+  formatStoreWhatsAppDigits,
+} from '../../utils/validation';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'ProfileTab'>,
@@ -49,6 +53,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const {
     currentUser,
+    storeContact,
     addresses,
     wishlist,
     unreadNotificationCount,
@@ -807,7 +812,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               <Text
                 style={[styles.storeDetailText, { color: colors.textPrimary }]}
               >
-                {t('profile.storePhoneLabel')}
+                {storeContact.callNumber === storeContact.whatsappNumber
+                  ? t('profile.storePhoneLabel', {
+                      phone: storeContact.callNumber,
+                    })
+                  : t('profile.storeCallAndWhatsappLabel', {
+                      call: storeContact.callNumber,
+                      whatsapp: storeContact.whatsappNumber,
+                    })}
               </Text>
             </View>
           </View>
@@ -815,10 +827,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <View style={styles.storeActionRow}>
             <Pressable
               onPress={() => {
-                Linking.openURL('tel:+97339255091').catch(() => {});
+                Linking.openURL(
+                  formatStoreTelUrl(storeContact.callNumber),
+                ).catch(() => {});
               }}
               accessibilityRole="button"
-              accessibilityLabel={t('profile.callAction')}
+              accessibilityLabel={t('profile.callAction', {
+                phone: storeContact.callNumber,
+              })}
               style={({ pressed }) => [
                 styles.storeActionBtn,
                 {
@@ -834,21 +850,25 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
                 color={colors.primaryDark}
               />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.storeActionText,
                   { color: colors.primaryDark },
                 ]}
               >
-                {t('profile.callAction')}
+                {t('profile.callAction', { phone: storeContact.callNumber })}
               </Text>
             </Pressable>
 
             <Pressable
               onPress={() => {
-                Linking.openURL('https://wa.me/97339255091').catch(() => {});
+                const digits = formatStoreWhatsAppDigits(
+                  storeContact.whatsappNumber,
+                );
+                Linking.openURL(`https://wa.me/${digits}`).catch(() => {});
               }}
               accessibilityRole="button"
-              accessibilityLabel={t('profile.whatsappAction')}
+              accessibilityLabel={`${t('profile.whatsappAction')} ${storeContact.whatsappNumber}`}
               style={({ pressed }) => [
                 styles.storeActionBtn,
                 {
@@ -864,12 +884,15 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
                 color={isDark ? '#BBF7D0' : '#166534'}
               />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.storeActionText,
                   { color: isDark ? '#BBF7D0' : '#166534' },
                 ]}
               >
-                {t('profile.whatsappAction')}
+                {storeContact.callNumber === storeContact.whatsappNumber
+                  ? t('profile.whatsappAction')
+                  : `${t('profile.whatsappAction')} ${storeContact.whatsappNumber}`}
               </Text>
             </Pressable>
           </View>

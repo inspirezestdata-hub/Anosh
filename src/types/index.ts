@@ -143,6 +143,11 @@ export interface StoreCategoryMeta {
   sortOrder: number;
 }
 
+export interface StoreContactInfo {
+  callNumber: string;
+  whatsappNumber: string;
+}
+
 export interface WaterVolumeCategory {
   id: string;
   labelEn: string;
@@ -201,6 +206,12 @@ export type OrderStatus =
   | 'delivered'
   | 'cancelled';
 
+export type CancellationReviewStatus =
+  | 'none'
+  | 'in_review'
+  | 'approved'
+  | 'declined';
+
 export type DeliverySpeed = 'standard' | 'fast';
 
 export interface OrderTimelineEvent {
@@ -237,8 +248,12 @@ export interface Order {
   subtotal: number;
   deliveryFee: number;
   discount: number;
+  firstOrderDiscount?: number;
   total: number;
   status: OrderStatus;
+  cancellationRequested?: boolean;
+  cancellationRequestedAt?: string;
+  cancellationStatus?: CancellationReviewStatus;
   estimatedDelivery: string;
   courierName: string;
   courierPhone: string;

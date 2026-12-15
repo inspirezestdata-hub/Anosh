@@ -66,6 +66,7 @@ import {
   ProductCategory,
   PromoBanner,
   StoreCategoryMeta,
+  StoreContactInfo,
   User,
   WaterVolumeCategory,
 } from '../types';
@@ -78,14 +79,20 @@ import {
   calculateCartTotals,
   CartTotals,
   findVariation,
+  isFirstOrderDiscountEligible,
   normalizeOrderStatus,
   normalizeVolumeToken,
   validateMinimumOrder,
 } from '../utils/orderLogic';
-import { omitUndefined } from '../utils/validation';
+import {
+  DEFAULT_STORE_CALL_NUMBER,
+  DEFAULT_STORE_WHATSAPP_NUMBER,
+  omitUndefined,
+} from '../utils/validation';
 
 const RECENT_SEARCHES_KEY = '@anosh/recent_searches_v1';
 const MOCK_REMOVED_CACHE_KEY = '@anosh/store_mock_removed_v1';
+const STORE_CONTACT_CACHE_KEY = '@anosh/store_contact_v1';
 
 const DEFAULT_CATEGORIES: StoreCategoryMeta[] = CATEGORY_CARDS.map((c, idx) => ({
   id: c.id,
@@ -114,6 +121,7 @@ interface AppContextValue {
   isHydrated: boolean;
   currentUser: User | null;
   categories: StoreCategoryMeta[];
+  storeContact: StoreContactInfo;
   waterVolumeCategories: WaterVolumeCategory[];
   products: Product[];
   promoBanners: PromoBanner[];
@@ -122,6 +130,7 @@ interface AppContextValue {
   defaultAddress: DeliveryAddress | null;
   cart: CartItem[];
   cartTotals: CartTotals;
+  isFirstOrderEligible: boolean;
   wishlist: string[];
   orders: Order[];
   notifications: OrderNotification[];
@@ -319,8 +328,21 @@ function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Orde
     subtotal: Number(raw.subtotal ?? 0),
     deliveryFee: Number(raw.deliveryFee ?? 0),
     discount: Number(raw.discount ?? 0),
+    firstOrderDiscount: Number(raw.firstOrderDiscount ?? 0),
     total: Number(raw.total ?? 0),
     status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+    cancellationRequested: raw.cancellationRequested === true,
+    cancellationRequestedAt:
+      typeof raw.cancellationRequestedAt === 'string' &&
+      raw.cancellationRequestedAt
+        ? raw.cancellationRequestedAt
+        : undefined,
+    cancellationStatus:
+      raw.cancellationStatus === 'in_review' ||
+      raw.cancellationStatus === 'approved' ||
+      raw.cancellationStatus === 'declined'
+        ? raw.cancellationStatus
+        : 'none',
     estimatedDelivery: String(raw.estimatedDelivery ?? 'Within 12 hours'),
     courierName: String(raw.courierName ?? 'Anosh Dispatch'),
     courierPhone: String(raw.courierPhone ?? '+973 3925 5091'),
@@ -350,6 +372,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   const [categories, setCategories] = useState<StoreCategoryMeta[]>(DEFAULT_CATEGORIES);
+  const [storeContact, setStoreContact] = useState<StoreContactInfo>({
+    callNumber: DEFAULT_STORE_CALL_NUMBER,
+    whatsappNumber: DEFAULT_STORE_WHATSAPP_NUMBER,
+  });
   const [waterVolumeCategories, setWaterVolumeCategories] = useState<
     WaterVolumeCategory[]
   >(() => [...DEFAULT_WATER_VOLUME_CATEGORIES]);
@@ -361,6 +387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [cart, setCart] = useState<CartItem[]>([]);
   const [wishlist, setWishlist] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [ordersHydrated, setOrdersHydrated] = useState(false);
   const [notifications, setNotifications] = useState<OrderNotification[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -470,16 +497,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       })
       .catch(() => {});
 
+    AsyncStorage.getItem(STORE_CONTACT_CACHE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<StoreContactInfo>;
+        const callNumber =
+          typeof parsed.callNumber === 'string' && parsed.callNumber.trim()
+            ? parsed.callNumber.trim()
+            : DEFAULT_STORE_CALL_NUMBER;
+        const whatsappNumber =
+          typeof parsed.whatsappNumber === 'string' &&
+          parsed.whatsappNumber.trim()
+            ? parsed.whatsappNumber.trim()
+            : DEFAULT_STORE_WHATSAPP_NUMBER;
+        setStoreContact({ callNumber, whatsappNumber });
+      })
+      .catch(() => {});
+
     const unsubSettings = onSnapshot(
       doc(firestoreDb, 'settings', 'store'),
       (snap) => {
-        const removed = snap.exists() && snap.data()?.mockDataRemoved === true;
+        const data = snap.exists() ? snap.data() : undefined;
+        const removed = Boolean(data?.mockDataRemoved === true);
         settingsLoaded = true;
         storeMockRemovedRef.current = removed;
         AsyncStorage.setItem(
           MOCK_REMOVED_CACHE_KEY,
           removed ? 'true' : 'false',
         ).catch(() => {});
+
+        if (data) {
+          const nextContact: StoreContactInfo = {
+            callNumber:
+              typeof data.callNumber === 'string' && data.callNumber.trim()
+                ? data.callNumber.trim()
+                : DEFAULT_STORE_CALL_NUMBER,
+            whatsappNumber:
+              typeof data.whatsappNumber === 'string' &&
+              data.whatsappNumber.trim()
+                ? data.whatsappNumber.trim()
+                : DEFAULT_STORE_WHATSAPP_NUMBER,
+          };
+          setStoreContact(nextContact);
+          AsyncStorage.setItem(
+            STORE_CONTACT_CACHE_KEY,
+            JSON.stringify(nextContact),
+          ).catch(() => {});
+        }
 
         if (productsLoaded && bannersLoaded) {
           finalizeInitialCatalog();
@@ -598,6 +662,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setCart([]);
         setWishlist([]);
         setOrders([]);
+        setOrdersHydrated(false);
         setNotifications([]);
         setAuthHydrated(true);
       } else {
@@ -614,6 +679,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!fbUser) return;
     const uid = fbUser.uid;
+    setOrdersHydrated(false);
     notifInitForUidRef.current = null;
     seenNotifIdsRef.current = new Set();
 
@@ -735,8 +801,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             normalizeOrderRecord(d.data() as Record<string, unknown>, d.id),
           ),
         );
+        setOrdersHydrated(true);
       },
-      () => {},
+      () => {
+        setOrdersHydrated(true);
+      },
     );
 
     const unsubNotifications = onSnapshot(
@@ -857,6 +926,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         settingsSnap?.exists() && settingsSnap.data()?.mockDataRemoved === true,
       );
       storeMockRemovedRef.current = mockRemoved;
+      if (settingsSnap?.exists()) {
+        const sData = settingsSnap.data();
+        const nextContact: StoreContactInfo = {
+          callNumber:
+            typeof sData.callNumber === 'string' && sData.callNumber.trim()
+              ? sData.callNumber.trim()
+              : DEFAULT_STORE_CALL_NUMBER,
+          whatsappNumber:
+            typeof sData.whatsappNumber === 'string' &&
+            sData.whatsappNumber.trim()
+              ? sData.whatsappNumber.trim()
+              : DEFAULT_STORE_WHATSAPP_NUMBER,
+        };
+        setStoreContact(nextContact);
+        AsyncStorage.setItem(
+          STORE_CONTACT_CACHE_KEY,
+          JSON.stringify(nextContact),
+        ).catch(() => {});
+      }
       if (!catSnap.empty) {
         const list = catSnap.docs
           .map((d) => sanitizeCategoryMeta(d.data() as Record<string, unknown>, d.id))
@@ -1071,12 +1159,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           ok: false,
           error: formatFirebaseError(
             err,
-            'Could not submit recovery request. Try contacting WhatsApp 39255091.',
+            `Could not submit recovery request. Try contacting WhatsApp ${storeContact.whatsappNumber}.`,
           ),
         };
       }
     },
-    [showToast],
+    [showToast, storeContact.whatsappNumber],
   );
 
   const logout = useCallback(async () => {
@@ -1651,16 +1739,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     async (orderId: string): Promise<ActionResult> => {
       if (!currentUser) return { ok: false, error: 'Not signed in.' };
       try {
-        const fn = callFunction<{ orderId: string }, { ok: boolean }>(
-          'cancelOrder',
-        );
+        const fn = callFunction<
+          { orderId: string },
+          { ok: boolean; cancellationStatus?: string }
+        >('cancelOrder');
         await fn({ orderId });
-        showToast('Order Cancelled', undefined, 'red');
+        const iso = new Date().toISOString();
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  cancellationRequested: true,
+                  cancellationRequestedAt: iso,
+                  cancellationStatus: 'in_review',
+                  timeline: o.timeline.some(
+                    (ev) => ev.title === 'Cancellation in Review',
+                  )
+                    ? o.timeline
+                    : [
+                        ...o.timeline,
+                        {
+                          status: o.status,
+                          title: 'Cancellation in Review',
+                          description:
+                            'Customer requested order cancellation. Awaiting Anosh admin approval.',
+                          timestamp: iso,
+                        },
+                      ],
+                }
+              : o,
+          ),
+        );
+        showToast(
+          'Cancellation in Review',
+          'Your request was sent to Anosh admin.',
+          'blue',
+        );
         return { ok: true };
       } catch (err) {
+        const msg = formatFirebaseError(err, 'Could not submit cancellation request.');
+        showToast('Cancellation Failed', msg, 'red');
         return {
           ok: false,
-          error: formatFirebaseError(err, 'Could not cancel order.'),
+          error: msg,
         };
       }
     },
@@ -1773,9 +1895,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [addresses],
   );
 
+  const isFirstOrderEligible = useMemo(
+    () =>
+      Boolean(currentUser) &&
+      ordersHydrated &&
+      isFirstOrderDiscountEligible(orders),
+    [currentUser, ordersHydrated, orders],
+  );
+
   const cartTotals = useMemo(
-    () => calculateCartTotals(cart, products),
-    [cart, products],
+    () => calculateCartTotals(cart, products, 'standard', isFirstOrderEligible),
+    [cart, isFirstOrderEligible, products],
   );
 
   const unreadNotificationCount = useMemo(
@@ -1787,6 +1917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     isHydrated,
     currentUser,
     categories,
+    storeContact,
     waterVolumeCategories,
     products,
     promoBanners,
@@ -1795,6 +1926,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     defaultAddress,
     cart,
     cartTotals,
+    isFirstOrderEligible,
     wishlist,
     orders,
     notifications,

@@ -4,6 +4,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
+import { ConfirmModal } from '../../components/ConfirmModal';
 import {
   FloatingBob,
   RevealView,
@@ -16,6 +17,10 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
+import {
+  canCustomerCancelOrder,
+  isCancellationInReview,
+} from '../../utils/orderLogic';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OrderConfirmation'>;
 
@@ -25,8 +30,10 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
 }) => {
   const { colors } = useTheme();
   const { t } = useLanguage();
-  const { orders } = useApp();
+  const { orders, cancelOrder } = useApp();
   const { refreshControl } = usePullToRefresh();
+  const [cancelModalOpen, setCancelModalOpen] = React.useState(false);
+  const [cancelling, setCancelling] = React.useState(false);
 
   const order = orders.find((o) => o.id === route.params.orderId);
 
@@ -51,6 +58,13 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
     );
   }
 
+  const isCancelled = order.status === 'cancelled';
+  const isInReview = isCancellationInReview(order);
+  const canCancel = canCustomerCancelOrder(
+    order.status,
+    order.cancellationRequested,
+  );
+
   return (
     <SafeScreen style={[styles.safe, { backgroundColor: colors.canvas }]}>
       <ScrollView
@@ -59,20 +73,32 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        {/* Stitch Ocean Blue Confirmation Hero */}
+        {/* Stitch Confirmation Hero */}
         <RevealView delay={20} distance={14} scaleFrom={0.96} duration={340}>
           <View
             style={[
               styles.heroCard,
               SHADOWS.elevated,
-              { backgroundColor: colors.primaryDark },
+              {
+                backgroundColor: isCancelled
+                  ? colors.danger
+                  : isInReview
+                  ? '#B45309'
+                  : colors.primaryDark,
+              },
             ]}
           >
           <FloatingBob amplitude={4} duration={2600}>
             <SpringPop initialPop>
               <View style={styles.checkRing}>
                 <Ionicons
-                  name="checkmark-circle"
+                  name={
+                    isCancelled
+                      ? 'close-circle'
+                      : isInReview
+                      ? 'time'
+                      : 'checkmark-circle'
+                  }
                   size={54}
                   color="#FFFFFF"
                   accessible={false}
@@ -81,15 +107,50 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
             </SpringPop>
           </FloatingBob>
           <View
-            style={[styles.badge, { backgroundColor: colors.cyanLight }]}
+            style={[
+              styles.badge,
+              {
+                backgroundColor: isCancelled
+                  ? colors.dangerSoft
+                  : isInReview
+                  ? '#FEF3C7'
+                  : colors.cyanLight,
+              },
+            ]}
           >
-            <Text style={[styles.badgeText, { color: colors.onCyan }]}>
-              {t('confirm.title')}
+            <Text
+              style={[
+                styles.badgeText,
+                {
+                  color: isCancelled
+                    ? colors.danger
+                    : isInReview
+                    ? '#92400E'
+                    : colors.onCyan,
+                },
+              ]}
+            >
+              {isCancelled
+                ? t('orders.status.cancelled')
+                : isInReview
+                ? t('orders.cancellationInReview')
+                : t('confirm.title')}
             </Text>
           </View>
-          <Text style={styles.heroTitle}>{t('confirm.heroTitle')}</Text>
+          <Text style={styles.heroTitle}>
+            {isCancelled
+              ? t('confirm.cancelledHeroTitle')
+              : isInReview
+              ? t('orders.cancellationInReview')
+              : t('confirm.heroTitle')}
+          </Text>
           <Text style={styles.heroSub}>
-            {t('confirm.heroSub', { orderNumber: order.orderNumber })}
+            {isInReview
+              ? t('orders.cancellationInReviewSub')
+              : t(
+                  isCancelled ? 'confirm.cancelledHeroSub' : 'confirm.heroSub',
+                  { orderNumber: order.orderNumber },
+                )}
           </Text>
         </View>
         </RevealView>
@@ -155,6 +216,11 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
                 suffix=" due at doorstep"
                 style={[styles.metaVal, { color: colors.primaryDark }]}
               />
+              {(order.firstOrderDiscount ?? 0) > 0 ? (
+                <Text style={[styles.metaLabel, { color: colors.success, marginTop: 2 }]}>
+                  {t('cart.firstOrderDiscount')}: -{order.firstOrderDiscount?.toFixed(2)} BD
+                </Text>
+              ) : null}
             </View>
           </View>
 
@@ -236,9 +302,40 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
               navigation.navigate('MainTabs', { screen: 'HomeTab' })
             }
           />
+          {canCancel ? (
+            <AnoshButton
+              label={t('tracking.cancelOrder')}
+              variant="softDanger"
+              icon="close-circle-outline"
+              pill
+              onPress={() => setCancelModalOpen(true)}
+            />
+          ) : null}
         </View>
         </RevealView>
       </ScrollView>
+
+      <ConfirmModal
+        visible={cancelModalOpen}
+        title={t('tracking.cancelTitle')}
+        message={t('tracking.cancelMsg', { orderNumber: order.orderNumber })}
+        confirmLabel={t('tracking.cancelConfirm')}
+        cancelLabel={t('common.cancel')}
+        tone="red"
+        icon="alert-circle-outline"
+        loading={cancelling}
+        onCancel={() => setCancelModalOpen(false)}
+        onConfirm={async () => {
+          if (cancelling) return;
+          setCancelling(true);
+          try {
+            await cancelOrder(order.id);
+          } finally {
+            setCancelling(false);
+            setCancelModalOpen(false);
+          }
+        }}
+      />
     </SafeScreen>
   );
 };

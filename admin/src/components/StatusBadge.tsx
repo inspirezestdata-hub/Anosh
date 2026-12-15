@@ -1,6 +1,17 @@
 import React from 'react';
+import { ChevronDown } from 'lucide-react';
 import { getStatusLabel } from '../i18n/strings';
 import { AdminLanguage, OrderStatus } from '../types';
+
+export const ORDER_STATUS_OPTIONS: readonly OrderStatus[] = [
+  'pending',
+  'accepted',
+  'processing',
+  'on_the_way',
+  'delivered',
+  'rejected',
+  'cancelled',
+];
 
 const STATUS_STYLE: Record<OrderStatus, string> = {
   pending:
@@ -30,6 +41,55 @@ export const OrderStatusBadge: React.FC<{
       <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
       {getStatusLabel(language, status)}
     </span>
+  );
+};
+
+export const OrderStatusSelect: React.FC<{
+  status: OrderStatus;
+  language: AdminLanguage;
+  disabled?: boolean;
+  onChange: (nextStatus: OrderStatus) => void;
+  className?: string;
+  compact?: boolean;
+}> = ({
+  status,
+  language,
+  disabled = false,
+  onChange,
+  className = '',
+  compact = false,
+}) => {
+  return (
+    <div className={`relative inline-flex items-center ${className}`}>
+      <select
+        value={status}
+        disabled={disabled}
+        aria-label={language === 'ar' ? 'تغيير حالة الطلب' : 'Select order status'}
+        onChange={(e) => {
+          const next = e.target.value as OrderStatus;
+          if (next !== status) {
+            onChange(next);
+          }
+        }}
+        className={`w-full cursor-pointer appearance-none rounded-xl border font-bold transition outline-none focus:ring-2 focus:ring-[#9E1B2A]/35 disabled:cursor-wait disabled:opacity-60 ${
+          compact ? 'py-1.5 ps-2.5 pe-7 text-[11px]' : 'py-2 ps-3 pe-8 text-xs'
+        } ${STATUS_STYLE[status]}`}
+      >
+        {ORDER_STATUS_OPTIONS.map((opt) => (
+          <option
+            key={opt}
+            value={opt}
+            className="bg-white font-semibold text-[#0F172A] dark:bg-[#151E32] dark:text-white"
+          >
+            {getStatusLabel(language, opt)}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute end-2.5 h-3.5 w-3.5 opacity-80"
+      />
+    </div>
   );
 };
 

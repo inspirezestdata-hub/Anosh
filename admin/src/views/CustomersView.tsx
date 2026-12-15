@@ -51,6 +51,8 @@ export const CustomersView: React.FC = () => {
     pendingRecoveryCount,
     globalQuery,
     t,
+    storeContact,
+    setStoreContactModalOpen,
     recoverCustomerAccount,
     dismissRecoveryRequest,
   } = useAdmin();
@@ -218,13 +220,25 @@ export const CustomersView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
-          {t('navCustomers')}
-        </h1>
-        <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-          Customer delivery accounts, COD spend &amp; lost-Gmail account recovery
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
+            {t('navCustomers')}
+          </h1>
+          <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+            Customer delivery accounts, COD spend &amp; lost-Gmail account recovery
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setStoreContactModalOpen(true)}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-bold text-[#0F172A] shadow-xs transition hover:border-[#0284C7] hover:bg-[#EFF6FF] dark:border-[#273552] dark:bg-[#151E32] dark:text-white"
+        >
+          <Phone className="h-3.5 w-3.5 text-[#0284C7]" />
+          <span>
+            {t('storeContactTitle')}: {storeContact.callNumber} / WA {storeContact.whatsappNumber}
+          </span>
+        </button>
       </div>
 
       {/* Lost-Gmail Account Recovery Queue */}

@@ -71,10 +71,14 @@ export interface Order {
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
+  firstOrderDiscount?: number;
   total: number;
   paymentMethod: 'cash_on_delivery';
   deliverySpeed?: 'standard' | 'fast';
   status: OrderStatus;
+  cancellationRequested?: boolean;
+  cancellationRequestedAt?: string;
+  cancellationStatus?: 'none' | 'in_review' | 'approved' | 'declined';
   courierName: string;
   createdAt: string;
   deliveryWindow: string;
@@ -157,4 +161,9 @@ export interface WaterVolumeCategory {
   brandId?: string;
   active: boolean;
   sortOrder: number;
+}
+
+export interface StoreContactInfo {
+  callNumber: string;
+  whatsappNumber: string;
 }

@@ -15,6 +15,7 @@ import {
 } from '../types';
 import {
   FAST_DELIVERY_FEE,
+  FIRST_ORDER_DISCOUNT,
   formatCurrency,
   FREE_DELIVERY_THRESHOLD,
   MIN_ORDER_AMOUNT,
@@ -25,6 +26,7 @@ export interface CartTotals {
   itemCount: number;
   subtotal: number;
   savings: number;
+  firstOrderDiscount: number;
   deliverySpeed: DeliverySpeed;
   expressFee: number;
   deliveryFee: number;
@@ -76,10 +78,19 @@ export function validateMinimumOrder(
   return null;
 }
 
+export function isFirstOrderDiscountEligible(
+  orders: ReadonlyArray<Pick<Order, 'status'>>,
+): boolean {
+  return !orders.some(
+    (o) => o.status !== 'cancelled' && o.status !== 'rejected',
+  );
+}
+
 export function calculateCartTotals(
   cart: CartItem[],
   products: Product[],
   deliverySpeed: DeliverySpeed = 'standard',
+  isFirstOrderEligible = false,
 ): CartTotals {
   let itemCount = 0;
   let subtotal = 0;
@@ -100,6 +111,10 @@ export function calculateCartTotals(
 
   subtotal = Number(subtotal.toFixed(2));
   savings = Number(savings.toFixed(2));
+  const firstOrderDiscount =
+    subtotal > 0 && isFirstOrderEligible
+      ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(2))
+      : 0;
 
   const baseDeliveryFee =
     subtotal === 0 || subtotal >= FREE_DELIVERY_THRESHOLD
@@ -119,13 +134,14 @@ export function calculateCartTotals(
   );
   const total = Math.max(
     0,
-    Number((subtotal + deliveryFee).toFixed(2)),
+    Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(2)),
   );
 
   return {
     itemCount,
     subtotal,
     savings,
+    firstOrderDiscount,
     deliverySpeed,
     expressFee,
     deliveryFee,
@@ -347,6 +363,34 @@ export function isActiveOrderStatus(status: OrderStatus): boolean {
   );
 }
 
+/**
+ * Customers may submit a cancellation request from placement (`pending`) and confirmation (`accepted`)
+ * through warehouse `processing`, until the order goes `on_the_way` or already has a pending request.
+ */
+export function canCustomerCancelOrder(
+  status: OrderStatus,
+  cancellationRequested?: boolean,
+): boolean {
+  if (cancellationRequested) return false;
+  return (
+    status === 'pending' ||
+    status === 'accepted' ||
+    status === 'processing'
+  );
+}
+
+export function isCancellationInReview(order: {
+  status: OrderStatus;
+  cancellationRequested?: boolean;
+}): boolean {
+  return (
+    Boolean(order.cancellationRequested) &&
+    order.status !== 'cancelled' &&
+    order.status !== 'rejected' &&
+    order.status !== 'delivered'
+  );
+}
+
 export function normalizeOrderStatus(raw: string): OrderStatus {
   switch (raw) {
     case 'placed':
@@ -411,6 +455,7 @@ export function buildOrderRecord(input: {
   cart: CartItem[];
   products: Product[];
   existingOrderCount: number;
+  isFirstOrderEligible?: boolean;
 }): { order: Order; notification: OrderNotification } {
   const now = new Date();
   const iso = now.toISOString();
@@ -439,7 +484,12 @@ export function buildOrderRecord(input: {
   }
 
   const speed: DeliverySpeed = input.deliverySpeed ?? 'standard';
-  const totals = calculateCartTotals(input.cart, input.products, speed);
+  const totals = calculateCartTotals(
+    input.cart,
+    input.products,
+    speed,
+    Boolean(input.isFirstOrderEligible),
+  );
   const etaLabel =
     speed === 'fast' ? 'Fast Delivery (Within 4 hours)' : 'Within 12 hours';
 
@@ -458,6 +508,7 @@ export function buildOrderRecord(input: {
     subtotal: totals.subtotal,
     deliveryFee: totals.deliveryFee,
     discount: Number(totals.savings.toFixed(2)),
+    firstOrderDiscount: totals.firstOrderDiscount,
     total: totals.total,
     status: 'pending',
     estimatedDelivery: etaLabel,

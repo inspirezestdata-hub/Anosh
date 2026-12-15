@@ -13,6 +13,7 @@ interface ConfirmModalProps {
   cancelLabel?: string;
   tone?: 'blue' | 'red';
   icon?: keyof typeof Ionicons.glyphMap;
+  loading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -25,6 +26,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   cancelLabel = 'Cancel',
   tone = 'red',
   icon = 'alert-circle-outline',
+  loading = false,
   onConfirm,
   onCancel,
 }) => {
@@ -50,11 +52,15 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={() => {
+        if (!loading) onCancel();
+      }}
     >
       <Pressable
         style={[styles.overlay, { backgroundColor: colors.scrim }]}
-        onPress={onCancel}
+        onPress={() => {
+          if (!loading) onCancel();
+        }}
         accessibilityRole="button"
         accessibilityLabel="Close dialog"
       >
@@ -85,6 +91,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 label={cancelLabel}
                 variant="outline"
                 compact
+                disabled={loading}
                 onPress={onCancel}
               />
             </View>
@@ -93,6 +100,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 label={confirmLabel}
                 variant={tone === 'red' ? 'red' : 'primary'}
                 compact
+                loading={loading}
+                disabled={loading}
                 onPress={onConfirm}
               />
             </View>

@@ -8,6 +8,7 @@ import {
   NewOrderEmailPayload,
   OrderEmailItem,
   sendAccountRecoveryAdminEmail,
+  sendCancellationRequestAdminEmail,
   sendNewOrderAdminEmail,
 } from './orderEmail';
 
@@ -189,6 +190,7 @@ const MIN_ORDER_AMOUNT = 7;
 const FREE_DELIVERY_THRESHOLD = 7;
 const STANDARD_DELIVERY_FEE = 2.5;
 const FAST_DELIVERY_FEE = 2;
+const FIRST_ORDER_DISCOUNT = 1;
 
 type DeliverySpeed = 'standard' | 'fast';
 
@@ -405,10 +407,18 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
   const result = await db.runTransaction(async (tx) => {
     const counterRef = db.collection('counters').doc('orders');
     const counterSnap = await tx.get(counterRef);
+    const priorOrdersSnap = await tx.get(
+      db.collection('orders').where('userId', '==', uid).limit(20),
+    );
     const nextSeq =
       typeof counterSnap.data()?.seq === 'number'
         ? (counterSnap.data()!.seq as number) + 1
         : 1049;
+
+    const hasPriorActiveOrCompletedOrder = priorOrdersSnap.docs.some((d) => {
+      const st = String(d.data().status ?? '');
+      return st !== 'cancelled' && st !== 'rejected';
+    });
 
     const productRefs = rawItems.map((i) =>
       db.collection('products').doc(i.productId),
@@ -494,7 +504,14 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
     const deliveryEta = isFastDelivery
       ? FAST_DELIVERY_ETA
       : STANDARD_DELIVERY_ETA;
-    const total = Number((subtotal + deliveryFee).toFixed(2));
+    const firstOrderDiscount =
+      !hasPriorActiveOrCompletedOrder && subtotal > 0
+        ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(2))
+        : 0;
+    const total = Math.max(
+      0,
+      Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(2)),
+    );
     const year = new Date().getFullYear();
     const orderNumber = `AN-${year}-${nextSeq}`;
     const orderRef = db.collection('orders').doc();
@@ -526,6 +543,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       subtotal,
       deliveryFee,
       discount: savings,
+      firstOrderDiscount,
       total,
       status: 'pending' as OrderStatus,
       estimatedDelivery: deliveryEta,
@@ -608,8 +626,54 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
 });
 
 /**
- * Cancels an order prior to dispatch (`pending`, `accepted`, `processing`)
- * and atomically restores inventory.
+ * Restores product variation stock once for all items in a cancelled/rejected order.
+ */
+async function restoreOrderInventory(
+  tx: FirebaseFirestore.Transaction,
+  order: FirebaseFirestore.DocumentData,
+  iso: string,
+): Promise<void> {
+  const items = (order.items ?? []) as Array<{
+    productId: string;
+    variationId: string;
+    quantity: number;
+  }>;
+
+  const restoreByProduct = new Map<string, Map<string, number>>();
+  for (const item of items) {
+    const pid = String(item.productId ?? '').trim();
+    const vid = String(item.variationId ?? '').trim();
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    if (!pid || !vid || qty <= 0) continue;
+    const perVar = restoreByProduct.get(pid) ?? new Map<string, number>();
+    perVar.set(vid, (perVar.get(vid) ?? 0) + qty);
+    restoreByProduct.set(pid, perVar);
+  }
+
+  if (restoreByProduct.size === 0) return;
+
+  const productRefs = Array.from(restoreByProduct.keys()).map((pid) =>
+    db.collection('products').doc(pid),
+  );
+  const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+
+  productSnaps.forEach((pSnap, idx) => {
+    if (!pSnap.exists) return;
+    const perVar = restoreByProduct.get(pSnap.id);
+    if (!perVar) return;
+    const variations = (pSnap.data()?.variations ?? []) as VariationRecord[];
+    const nextVariations = variations.map((v) => {
+      const delta = perVar.get(v.id) ?? 0;
+      return delta > 0 ? { ...v, stock: v.stock + delta } : v;
+    });
+    tx.update(productRefs[idx], { variations: nextVariations, updatedAt: iso });
+  });
+}
+
+/**
+ * Submits a customer cancellation request prior to courier dispatch (`pending`,
+ * `accepted`, `processing`), putting the order into `Cancellation in Review`
+ * until an Anosh store administrator reviews and cancels the order.
  */
 export const cancelOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
   if (!request.auth) {
@@ -627,14 +691,15 @@ export const cancelOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
 
   const iso = new Date().toISOString();
 
-  const cancelNotify = await db.runTransaction(async (tx) => {
+  const reviewResult = await db.runTransaction(async (tx) => {
     const orderRef = db.collection('orders').doc(orderId);
     const orderSnap = await tx.get(orderRef);
     if (!orderSnap.exists) {
       throw new HttpsError('not-found', 'Order not found.');
     }
     const order = orderSnap.data()!;
-    if (!callerIsAdmin && order.userId !== request.auth!.uid) {
+    const ownerUid = String(order.userId ?? order.customerId ?? '');
+    if (!callerIsAdmin && ownerUid !== request.auth!.uid) {
       throw new HttpsError('permission-denied', 'Cannot cancel another user order.');
     }
     if (
@@ -647,104 +712,118 @@ export const cancelOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
         'Orders already on the way or completed cannot be cancelled.',
       );
     }
-
-    const items = (order.items ?? []) as Array<{
-      productId: string;
-      variationId: string;
-      quantity: number;
-    }>;
-
-    const productRefs = items.map((i) => db.collection('products').doc(i.productId));
-    const productSnaps = await Promise.all(productRefs.map((ref) => tx.get(ref)));
-
-    productSnaps.forEach((pSnap, idx) => {
-      if (!pSnap.exists) return;
-      const item = items[idx];
-      const variations = (pSnap.data()?.variations ?? []) as VariationRecord[];
-      const nextVariations = variations.map((v) =>
-        v.id === item.variationId
-          ? { ...v, stock: v.stock + (item.quantity || 0) }
-          : v,
+    if (order.cancellationRequested === true) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Cancellation request is already in review.',
       );
-      tx.update(productRefs[idx], { variations: nextVariations, updatedAt: iso });
-    });
+    }
 
+    const currentStatus = String(order.status ?? 'pending') as OrderStatus;
+    const orderNum = String(order.orderNumber ?? orderRef.id);
     const timeline = Array.isArray(order.timeline) ? [...order.timeline] : [];
     timeline.push({
-      status: 'cancelled',
-      title: 'Order Cancelled',
-      description: callerIsAdmin
-        ? 'Cancelled by Anosh store administrator.'
-        : 'Cancelled by customer prior to courier dispatch.',
+      status: currentStatus,
+      title: 'Cancellation in Review',
+      description:
+        'Customer requested order cancellation. Awaiting Anosh admin approval.',
       timestamp: iso,
     });
 
     tx.update(orderRef, {
-      status: 'cancelled',
-      estimatedDelivery: 'Cancelled',
-      deliveryWindow: 'Cancelled',
+      cancellationRequested: true,
+      cancellationRequestedAt: iso,
+      cancellationStatus: 'in_review',
       updatedAt: iso,
       timeline,
     });
 
-    if (order.userId) {
-      const orderNum = String(order.orderNumber ?? orderRef.id);
+    let notifPayload: {
+      userId: string;
+      notifId: string;
+      orderNum: string;
+      title: string;
+      message: string;
+      status: OrderStatus;
+    } | null = null;
+
+    if (ownerUid) {
       const notifRef = db
         .collection('users')
-        .doc(order.userId)
+        .doc(ownerUid)
         .collection('notifications')
         .doc();
-      const title = `Order ${orderNum} Cancelled`;
+      const title = `Order ${orderNum}: Cancellation in Review`;
       const message =
-        'Your order was cancelled before dispatch and stock was released.';
+        'Your cancellation request has been sent to Anosh admin for review.';
       tx.set(notifRef, {
         id: notifRef.id,
-        userId: order.userId,
+        userId: ownerUid,
         orderId: orderRef.id,
         orderNumber: orderNum,
         type: 'order',
         title,
         message,
-        status: 'cancelled',
+        status: currentStatus,
         createdAt: iso,
         read: false,
       });
-      return {
-        userId: String(order.userId),
+      notifPayload = {
+        userId: ownerUid,
         notifId: notifRef.id,
         orderNum,
         title,
         message,
+        status: currentStatus,
       };
     }
-    return null;
+
+    return {
+      notifPayload,
+      emailPayload: {
+        orderId: orderRef.id,
+        orderNumber: orderNum,
+        customerName: String(order.customerName ?? 'Customer'),
+        customerPhone: String(order.customerPhone ?? ''),
+        customerEmail: String(order.customerEmail ?? ''),
+        total: Number(order.total ?? 0),
+        currentStatus,
+        requestedAt: iso,
+      },
+    };
   });
 
-  if (cancelNotify) {
-    await sendPushToUser(cancelNotify.userId, {
-      title: cancelNotify.title,
-      body: cancelNotify.message,
-      data: {
-        notificationId: cancelNotify.notifId,
-        orderId,
-        orderNumber: cancelNotify.orderNum,
-        type: 'order',
-        status: 'cancelled',
-      },
-    });
-  }
+  await Promise.all([
+    reviewResult.notifPayload
+      ? sendPushToUser(reviewResult.notifPayload.userId, {
+          title: reviewResult.notifPayload.title,
+          body: reviewResult.notifPayload.message,
+          data: {
+            notificationId: reviewResult.notifPayload.notifId,
+            orderId,
+            orderNumber: reviewResult.notifPayload.orderNum,
+            type: 'order',
+            status: reviewResult.notifPayload.status,
+          },
+        })
+      : Promise.resolve(),
+    sendCancellationRequestAdminEmail(reviewResult.emailPayload),
+  ]);
 
-  return { ok: true };
+  return { ok: true, cancellationStatus: 'in_review' };
 });
 
 /**
  * Admin-only order status mutation (`pending`, `accepted`, `rejected`,
- * `processing`, `on_the_way`, `delivered`, `cancelled`).
+ * `processing`, `on_the_way`, `delivered`, `cancelled`) and cancellation resolution.
  */
 export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
   await assertAdminCaller(request.auth);
   const orderId = String(request.data?.orderId ?? '').trim();
   const nextStatus = String(request.data?.status ?? '').trim() as OrderStatus;
+  const dismissCancellationRequest = Boolean(
+    request.data?.dismissCancellationRequest,
+  );
   const courierName =
     typeof request.data?.courierName === 'string'
       ? request.data.courierName.trim()
@@ -765,6 +844,7 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
     }
     const order = orderSnap.data()!;
     const prevStatus = String(order.status ?? 'pending') as OrderStatus;
+    const hadCancelRequest = Boolean(order.cancellationRequested);
 
     // Restore stock if admin rejects or cancels an active order
     if (
@@ -773,36 +853,35 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
       prevStatus !== 'cancelled' &&
       prevStatus !== 'delivered'
     ) {
-      const items = (order.items ?? []) as Array<{
-        productId: string;
-        variationId: string;
-        quantity: number;
-      }>;
-      const productRefs = items.map((i) =>
-        db.collection('products').doc(i.productId),
-      );
-      const productSnaps = await Promise.all(
-        productRefs.map((ref) => tx.get(ref)),
-      );
-      productSnaps.forEach((pSnap, idx) => {
-        if (!pSnap.exists) return;
-        const item = items[idx];
-        const variations = (pSnap.data()?.variations ?? []) as VariationRecord[];
-        const nextVariations = variations.map((v) =>
-          v.id === item.variationId
-            ? { ...v, stock: v.stock + (item.quantity || 0) }
-            : v,
-        );
-        tx.update(productRefs[idx], { variations: nextVariations, updatedAt: iso });
-      });
+      await restoreOrderInventory(tx, order, iso);
     }
 
     const timeline = Array.isArray(order.timeline) ? [...order.timeline] : [];
-    if (prevStatus !== nextStatus) {
+    const statusChanged = prevStatus !== nextStatus;
+    const resolvingCancelRequest =
+      hadCancelRequest &&
+      (nextStatus === 'cancelled' ||
+        nextStatus === 'rejected' ||
+        nextStatus === 'on_the_way' ||
+        nextStatus === 'delivered' ||
+        dismissCancellationRequest);
+
+    if (statusChanged) {
       timeline.push({
         status: nextStatus,
         title: meta.title,
-        description: meta.description,
+        description:
+          nextStatus === 'cancelled' && hadCancelRequest
+            ? 'Cancellation request approved by Anosh admin.'
+            : meta.description,
+        timestamp: iso,
+      });
+    } else if (dismissCancellationRequest && hadCancelRequest) {
+      timeline.push({
+        status: prevStatus,
+        title: 'Cancellation Request Declined',
+        description:
+          'Your order is continuing as scheduled with Anosh Dispatch.',
         timestamp: iso,
       });
     }
@@ -814,9 +893,25 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
       nextStatus === 'processing' ||
       nextStatus === 'on_the_way';
 
+    const nextCancelPatch =
+      nextStatus === 'cancelled'
+        ? {
+            cancellationRequested: false,
+            cancellationStatus: hadCancelRequest
+              ? 'approved'
+              : (order.cancellationStatus ?? 'none'),
+          }
+        : resolvingCancelRequest
+          ? {
+              cancellationRequested: false,
+              cancellationStatus: 'declined',
+            }
+          : {};
+
     tx.update(orderRef, {
       status: nextStatus,
       ...(courierName ? { courierName } : {}),
+      ...nextCancelPatch,
       estimatedDelivery:
         isFastOrder && isActiveStep
           ? nextStatus === 'on_the_way'
@@ -829,32 +924,42 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
       timeline,
     });
 
-    if (order.userId && prevStatus !== nextStatus) {
+    const ownerUid = String(order.userId ?? order.customerId ?? '');
+    if (ownerUid && (statusChanged || (dismissCancellationRequest && hadCancelRequest))) {
       const orderNum = String(order.orderNumber ?? orderRef.id);
       const notifRef = db
         .collection('users')
-        .doc(order.userId)
+        .doc(ownerUid)
         .collection('notifications')
         .doc();
-      const title = `Order ${orderNum}: ${meta.title}`;
+      const title =
+        !statusChanged && dismissCancellationRequest
+          ? `Order ${orderNum}: Cancellation Declined`
+          : `Order ${orderNum}: ${meta.title}`;
+      const message =
+        !statusChanged && dismissCancellationRequest
+          ? 'Your order is continuing as scheduled with Anosh Dispatch.'
+          : nextStatus === 'cancelled' && hadCancelRequest
+            ? 'Your cancellation request was approved and stock has been released.'
+            : meta.description;
       tx.set(notifRef, {
         id: notifRef.id,
-        userId: order.userId,
+        userId: ownerUid,
         orderId: orderRef.id,
         orderNumber: orderNum,
         type: 'order',
         title,
-        message: meta.description,
+        message,
         status: nextStatus,
         createdAt: iso,
         read: false,
       });
       return {
-        userId: String(order.userId),
+        userId: ownerUid,
         notifId: notifRef.id,
         orderNum,
         title,
-        message: meta.description,
+        message,
       };
     }
     return null;

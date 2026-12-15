@@ -2,6 +2,35 @@ export const FREE_DELIVERY_THRESHOLD = 7;
 export const MIN_ORDER_AMOUNT = 7;
 export const STANDARD_DELIVERY_FEE = 2.5;
 export const FAST_DELIVERY_FEE = 2;
+export const FIRST_ORDER_DISCOUNT = 1;
+export const DEFAULT_STORE_CALL_NUMBER = '39255091';
+export const DEFAULT_STORE_WHATSAPP_NUMBER = '39255091';
+
+/**
+ * Formats a Bahrain local or international phone string into a `tel:` URI.
+ */
+export function formatStoreTelUrl(rawPhone: string): string {
+  const trimmed = rawPhone.trim();
+  const digits = trimmed.replace(/[^\d]/g, '');
+  if (!digits) return `tel:+973${DEFAULT_STORE_CALL_NUMBER}`;
+  if (trimmed.startsWith('+')) return `tel:+${digits}`;
+  if (digits.startsWith('00')) return `tel:+${digits.slice(2)}`;
+  if (digits.length === 8) return `tel:+973${digits}`;
+  return `tel:+${digits}`;
+}
+
+/**
+ * Normalizes a Bahrain local or international number into digits for `wa.me/<digits>`.
+ */
+export function formatStoreWhatsAppDigits(rawPhone: string): string {
+  const trimmed = rawPhone.trim();
+  const digits = trimmed.replace(/[^\d]/g, '');
+  if (!digits) return `973${DEFAULT_STORE_WHATSAPP_NUMBER}`;
+  if (trimmed.startsWith('+')) return digits;
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (digits.length === 8) return `973${digits}`;
+  return digits;
+}
 
 export function formatCurrency(amount: number): string {
   return `BD ${amount.toFixed(2)}`;

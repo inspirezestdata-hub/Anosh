@@ -18,12 +18,15 @@ import {
 import {
   buildOrderRecord,
   calculateCartTotals,
+  canCustomerCancelOrder,
   filterAndSortProducts,
   findVariation,
   getNextOrderStatus,
   getOrderStatusLabel,
   getStockMeta,
   isActiveOrderStatus,
+  isCancellationInReview,
+  isFirstOrderDiscountEligible,
   normalizeOrderStatus,
   normalizeVolumeToken,
   productMatchesWaterVolume,
@@ -33,6 +36,8 @@ import {
 import {
   FAST_DELIVERY_FEE,
   formatCurrency,
+  formatStoreTelUrl,
+  formatStoreWhatsAppDigits,
   FREE_DELIVERY_THRESHOLD,
   hashPasswordSync,
   MIN_ORDER_AMOUNT,
@@ -216,6 +221,22 @@ test('calculateCartTotals computes subtotal, savings, and free delivery threshol
   assert.ok(validateMinimumOrder(6.99) !== null);
   assert.equal(validateMinimumOrder(7.0), null);
   assert.equal(validateMinimumOrder(largeTotals.subtotal), null);
+
+  const firstOrderLarge = calculateCartTotals(
+    largeCart,
+    INITIAL_PRODUCTS,
+    'standard',
+    true,
+  );
+  assert.equal(firstOrderLarge.firstOrderDiscount, 1);
+  assert.equal(
+    firstOrderLarge.total,
+    Number(Math.max(0, largeTotals.total - 1).toFixed(2)),
+  );
+  assert.equal(isFirstOrderDiscountEligible([]), true);
+  assert.equal(isFirstOrderDiscountEligible([{ status: 'cancelled' }]), true);
+  assert.equal(isFirstOrderDiscountEligible([{ status: 'rejected' }]), true);
+  assert.equal(isFirstOrderDiscountEligible([{ status: 'pending' }]), false);
 });
 
 test('buildOrderRecord creates Cash on Delivery order and status progression', () => {
@@ -289,6 +310,16 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   assert.equal(isActiveOrderStatus('processing'), true);
   assert.equal(isActiveOrderStatus('rejected'), false);
   assert.equal(isActiveOrderStatus('cancelled'), false);
+  assert.equal(canCustomerCancelOrder('pending'), true);
+  assert.equal(canCustomerCancelOrder('accepted'), true);
+  assert.equal(canCustomerCancelOrder('processing'), true);
+  assert.equal(canCustomerCancelOrder('accepted', true), false);
+  assert.equal(canCustomerCancelOrder('on_the_way'), false);
+  assert.equal(canCustomerCancelOrder('delivered'), false);
+  assert.equal(canCustomerCancelOrder('rejected'), false);
+  assert.equal(canCustomerCancelOrder('cancelled'), false);
+  assert.equal(isCancellationInReview({ status: 'accepted', cancellationRequested: true }), true);
+  assert.equal(isCancellationInReview({ status: 'cancelled', cancellationRequested: true }), false);
 
   const orderTarget = resolveNotificationTarget({
     orderId: 'ord-123',
@@ -397,4 +428,9 @@ test('omitUndefined strips optional undefined address fields before Firestore wr
   assert.equal(normalizePhoneDigits('+973 3925-5091'), '39255091');
   assert.equal(normalizePhoneDigits('39255091'), '39255091');
   assert.equal(normalizePhoneDigits('0097339255091'), '39255091');
+  assert.equal(formatStoreTelUrl('39255091'), 'tel:+97339255091');
+  assert.equal(formatStoreTelUrl('+973 3600 1234'), 'tel:+97336001234');
+  assert.equal(formatStoreTelUrl('+971 50 123 4567'), 'tel:+971501234567');
+  assert.equal(formatStoreWhatsAppDigits('39255091'), '97339255091');
+  assert.equal(formatStoreWhatsAppDigits('00973 3600 1234'), '97336001234');
 });

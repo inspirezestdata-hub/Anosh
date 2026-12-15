@@ -12,6 +12,7 @@ import {
   Menu,
   Moon,
   Package,
+  Phone,
   RotateCcw,
   Search,
   Send,
@@ -28,6 +29,7 @@ import { AdminSection } from '../types';
 import { InstallAppModal } from './InstallAppModal';
 import { RemoveMockDataModal } from './RemoveMockDataModal';
 import { ResetDataWarningModal } from './ResetDataWarningModal';
+import { StoreContactModal } from './StoreContactModal';
 
 interface NavItem {
   id: AdminSection;
@@ -77,6 +79,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
     setResetDataModalOpen,
     mockDataRemoved,
     mockDataSummary,
+    storeContact,
+    storeContactModalOpen,
+    setStoreContactModalOpen,
     removeMockModalOpen,
     setRemoveMockModalOpen,
     adminUser,
@@ -89,8 +94,18 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
 
   const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const cancellationRequests = orders.filter(
+    (o) =>
+      o.cancellationRequested &&
+      o.status !== 'cancelled' &&
+      o.status !== 'rejected' &&
+      o.status !== 'delivered',
+  );
   const totalAlertCount =
-    pendingOrders.length + pendingRecoveryCount + lowStockAlerts.length;
+    cancellationRequests.length +
+    pendingOrders.length +
+    pendingRecoveryCount +
+    lowStockAlerts.length;
 
   const { isInstalled, isIos, triggerInstall } = usePwaInstall();
 
@@ -206,6 +221,28 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
             <span>{t('freeDeliveryRule')}</span>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setStoreContactModalOpen(true);
+          }}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-left text-xs transition hover:border-[#0284C7] hover:bg-[#EFF6FF] dark:border-[#273552] dark:bg-[#1E2A45] dark:hover:border-[#38BDF8]/50"
+        >
+          <span className="min-w-0">
+            <span className="flex items-center gap-1.5 font-bold text-[#0F172A] dark:text-white">
+              <Phone className="h-3.5 w-3.5 text-[#0284C7]" />
+              <span>{t('storeContactTitle')}</span>
+            </span>
+            <span className="mt-0.5 block truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+              Call {storeContact.callNumber} • WA {storeContact.whatsappNumber}
+            </span>
+          </span>
+          <span className="shrink-0 rounded-lg bg-[#E0F2FE] px-2 py-0.5 text-[10px] font-bold text-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]">
+            Edit
+          </span>
+        </button>
 
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -419,6 +456,49 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
                       ) : null}
 
                       <div className="max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+                        {cancellationRequests.length > 0 ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between px-1 text-[11px] font-bold text-[#B45309] dark:text-[#FBBF24]">
+                              <span>
+                                {t('cancellationRequestsAlertLabel')} ({cancellationRequests.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAlertsOpen(false);
+                                  setSection('orders');
+                                }}
+                                className="cursor-pointer hover:underline"
+                              >
+                                {t('viewAll')}
+                              </button>
+                            </div>
+                            {cancellationRequests.slice(0, 4).map((ord) => (
+                              <button
+                                key={`cancel-${ord.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setAlertsOpen(false);
+                                  setSection('orders');
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#FCD34D] bg-[#FEF3C7] px-2.5 py-2 text-left text-xs transition hover:bg-[#FDE68A]/70 dark:border-[#92400E] dark:bg-[#78350F]/40"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-bold text-[#92400E] dark:text-[#FDE68A]">
+                                    #{ord.orderNumber} • {ord.customerName}
+                                  </p>
+                                  <p className="truncate text-[11px] text-[#B45309] dark:text-[#FCD34D]">
+                                    {t('cancellationInReviewBadge')} • {ord.city}
+                                  </p>
+                                </div>
+                                <span className="tabular-nums shrink-0 rounded-full bg-[#9E1B2A] px-2 py-0.5 font-bold text-white">
+                                  BD {ord.total.toFixed(2)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+
                         {pendingOrders.length > 0 ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between px-1 text-[11px] font-bold text-[#0369A1] dark:text-[#38BDF8]">
@@ -664,6 +744,11 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
       <ResetDataWarningModal
         open={resetDataModalOpen}
         onClose={() => setResetDataModalOpen(false)}
+      />
+
+      <StoreContactModal
+        open={storeContactModalOpen}
+        onClose={() => setStoreContactModalOpen(false)}
       />
     </div>
   );

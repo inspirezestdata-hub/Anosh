@@ -62,6 +62,7 @@ import {
   ProductVariation,
   RecoveryRequestStatus,
   RevenueDayPoint,
+  StoreContactInfo,
   WaterVolumeCategory,
 } from '../types';
 
@@ -160,8 +161,12 @@ interface AdminContextValue {
   categoryStats: CategoryStatItem[];
 
   // Actions
-  advanceOrderStatus: (orderId: string) => void;
-  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  updatingOrderIds: Record<string, boolean>;
+  updateOrderStatus: (
+    orderId: string,
+    status: OrderStatus,
+    options?: { dismissCancellationRequest?: boolean },
+  ) => void;
   assignCourier: (orderId: string, courierName: string) => void;
   updateVariationStock: (
     productId: string,
@@ -197,6 +202,10 @@ interface AdminContextValue {
   setResetDataModalOpen: (open: boolean) => void;
   mockDataRemoved: boolean;
   mockDataSummary: MockDataSummary;
+  storeContact: StoreContactInfo;
+  storeContactModalOpen: boolean;
+  setStoreContactModalOpen: (open: boolean) => void;
+  updateStoreContact: (input: StoreContactInfo) => Promise<boolean>;
   removeMockModalOpen: boolean;
   setRemoveMockModalOpen: (open: boolean) => void;
   removeMockData: (options?: RemoveMockDataOptions) => Promise<{
@@ -362,13 +371,6 @@ async function ensureOwnerAdminToken(user: FirebaseAuthUser): Promise<boolean> {
   return hasClaim;
 }
 
-const NEXT_ORDER_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
-  pending: 'accepted',
-  accepted: 'processing',
-  processing: 'on_the_way',
-  on_the_way: 'delivered',
-};
-
 const BASELINE_CATEGORY_REVENUE: Record<string, number> = {
   water: 4680,
   sparkling_water: 1640,
@@ -477,12 +479,18 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   >(DEFAULT_WATER_VOLUME_CATEGORIES);
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [updatingOrderIds, setUpdatingOrderIds] = useState<Record<string, boolean>>({});
   const [banners, setBanners] = useState<AdminBanner[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [recoveryRequests, setRecoveryRequests] = useState<AccountRecoveryRequest[]>([]);
   const [mockDataRemoved, setMockDataRemoved] = useState<boolean>(() =>
     loadSavedMockRemoved(),
   );
+  const [storeContact, setStoreContact] = useState<StoreContactInfo>({
+    callNumber: '39255091',
+    whatsappNumber: '39255091',
+  });
+  const [storeContactModalOpen, setStoreContactModalOpen] = useState(false);
   const [resetDataModalOpen, setResetDataModalOpen] = useState(false);
   const [removeMockModalOpen, setRemoveMockModalOpen] = useState(false);
   const [language, setLanguage] = useState<AdminLanguage>(initialPrefs.language);
@@ -498,6 +506,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const ordersInitRef = useRef(false);
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const seenCancelReqIdsRef = useRef<Set<string>>(new Set());
   const recoveryInitRef = useRef(false);
   const seenRecoveryIdsRef = useRef<Set<string>>(new Set());
   const mockDataRemovedRef = useRef(loadSavedMockRemoved());
@@ -686,9 +695,23 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsubStoreSettings = onSnapshot(
       doc(adminDb, 'settings', 'store'),
       (snap) => {
-        const removed = snap.exists() && snap.data()?.mockDataRemoved === true;
+        const data = snap.exists() ? snap.data() : undefined;
+        const removed = Boolean(data?.mockDataRemoved === true);
         mockDataRemovedRef.current = removed;
         setMockDataRemoved(removed);
+        if (data) {
+          setStoreContact({
+            callNumber:
+              typeof data.callNumber === 'string' && data.callNumber.trim()
+                ? data.callNumber.trim()
+                : '39255091',
+            whatsappNumber:
+              typeof data.whatsappNumber === 'string' &&
+              data.whatsappNumber.trim()
+                ? data.whatsappNumber.trim()
+                : '39255091',
+          });
+        }
         try {
           window.localStorage.setItem(
             MOCK_REMOVED_PREF_KEY,
@@ -791,6 +814,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
 
     ordersInitRef.current = false;
     seenOrderIdsRef.current = new Set();
+    seenCancelReqIdsRef.current = new Set();
     recoveryInitRef.current = false;
     seenRecoveryIdsRef.current = new Set();
 
@@ -800,6 +824,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         const mapped: Order[] = snap.docs.map((d) => {
           const raw = d.data() as Record<string, unknown>;
           const addr = (raw.address as Record<string, unknown>) ?? {};
+          const status = normalizeOrderStatus(String(raw.status ?? 'pending'));
+          const cancellationRequested =
+            raw.cancellationRequested === true &&
+            status !== 'cancelled' &&
+            status !== 'rejected' &&
+            status !== 'delivered';
           return {
             id: d.id,
             orderNumber: String(raw.orderNumber ?? d.id),
@@ -811,11 +841,24 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
             items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
             subtotal: Number(raw.subtotal ?? 0),
             deliveryFee: Number(raw.deliveryFee ?? 0),
+            firstOrderDiscount: Number(raw.firstOrderDiscount ?? 0),
             total: Number(raw.total ?? 0),
             paymentMethod: 'cash_on_delivery',
             deliverySpeed:
               raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
-            status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+            status,
+            cancellationRequested,
+            cancellationRequestedAt:
+              typeof raw.cancellationRequestedAt === 'string' &&
+              raw.cancellationRequestedAt
+                ? raw.cancellationRequestedAt
+                : undefined,
+            cancellationStatus:
+              raw.cancellationStatus === 'in_review' ||
+              raw.cancellationStatus === 'approved' ||
+              raw.cancellationStatus === 'declined'
+                ? raw.cancellationStatus
+                : 'none',
             courierName: String(raw.courierName ?? 'Anosh Dispatch'),
             createdAt: String(raw.createdAt ?? new Date().toISOString()),
             deliveryWindow: String(
@@ -828,18 +871,35 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!ordersInitRef.current) {
           ordersInitRef.current = true;
           seenOrderIdsRef.current = new Set(mapped.map((o) => o.id));
+          seenCancelReqIdsRef.current = new Set(
+            mapped.filter((o) => o.cancellationRequested).map((o) => o.id),
+          );
           return;
         }
 
         for (const ord of mapped) {
-          if (seenOrderIdsRef.current.has(ord.id)) continue;
-          seenOrderIdsRef.current.add(ord.id);
-          if (ord.status === 'pending') {
-            const title = `New COD Order #${ord.orderNumber}`;
-            const body = `${ord.customerName} • BD ${ord.total.toFixed(2)} (${ord.city})`;
-            pushToast(`${title} • ${body}`, 'crimson');
-            playAdminAlertTone();
-            void fireWebAlertNotification(title, body);
+          if (!seenOrderIdsRef.current.has(ord.id)) {
+            seenOrderIdsRef.current.add(ord.id);
+            if (ord.status === 'pending') {
+              const title = `New COD Order #${ord.orderNumber}`;
+              const body = `${ord.customerName} • BD ${ord.total.toFixed(2)} (${ord.city})`;
+              pushToast(`${title} • ${body}`, 'crimson');
+              playAdminAlertTone();
+              void fireWebAlertNotification(title, body);
+            }
+          }
+
+          if (ord.cancellationRequested) {
+            if (!seenCancelReqIdsRef.current.has(ord.id)) {
+              seenCancelReqIdsRef.current.add(ord.id);
+              const title = `Cancellation Request #${ord.orderNumber}`;
+              const body = `${ord.customerName} requested order cancellation (BD ${ord.total.toFixed(2)})`;
+              pushToast(`${title} • ${body}`, 'crimson');
+              playAdminAlertTone();
+              void fireWebAlertNotification(title, body);
+            }
+          } else {
+            seenCancelReqIdsRef.current.delete(ord.id);
           }
         }
       },
@@ -1074,34 +1134,51 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const updateOrderStatus = useCallback(
-    (orderId: string, status: OrderStatus) => {
+    (
+      orderId: string,
+      status: OrderStatus,
+      options?: { dismissCancellationRequest?: boolean },
+    ) => {
+      const target = orders.find((o) => o.id === orderId);
+      const dismissCancel = Boolean(options?.dismissCancellationRequest);
+      if (target && target.status === status && !dismissCancel) return;
+      setUpdatingOrderIds((prev) => ({ ...prev, [orderId]: true }));
       const fn = callAdminFunction<
-        { orderId: string; status: OrderStatus },
+        {
+          orderId: string;
+          status: OrderStatus;
+          dismissCancellationRequest?: boolean;
+        },
         { ok: boolean }
       >('adminUpdateOrderStatus');
-      fn({ orderId, status })
+      fn({
+        orderId,
+        status,
+        ...(dismissCancel ? { dismissCancellationRequest: true } : {}),
+      })
         .then(() => {
-          pushToast(`Order updated to ${status.replace(/_/g, ' ')}`);
+          pushToast(
+            dismissCancel
+              ? 'Cancellation request declined'
+              : `Order updated to ${status.replace(/_/g, ' ')}`,
+          );
         })
         .catch((err) => {
           pushToast(
             err instanceof Error ? err.message : 'Status update failed',
             'crimson',
           );
+        })
+        .finally(() => {
+          setUpdatingOrderIds((prev) => {
+            if (!prev[orderId]) return prev;
+            const next = { ...prev };
+            delete next[orderId];
+            return next;
+          });
         });
     },
-    [pushToast],
-  );
-
-  const advanceOrderStatus = useCallback(
-    (orderId: string) => {
-      const target = orders.find((o) => o.id === orderId);
-      if (!target) return;
-      const next = NEXT_ORDER_STATUS[target.status];
-      if (!next) return;
-      updateOrderStatus(orderId, next);
-    },
-    [orders, updateOrderStatus],
+    [orders, pushToast],
   );
 
   const assignCourier = useCallback(
@@ -1570,6 +1647,34 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [pushToast],
   );
 
+  const updateStoreContact = useCallback(
+    async (input: StoreContactInfo): Promise<boolean> => {
+      const cleanCall = input.callNumber.trim() || '39255091';
+      const cleanWa = input.whatsappNumber.trim() || cleanCall;
+      try {
+        await setDoc(
+          doc(adminDb, 'settings', 'store'),
+          {
+            callNumber: cleanCall,
+            whatsappNumber: cleanWa,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        );
+        setStoreContact({ callNumber: cleanCall, whatsappNumber: cleanWa });
+        pushToast(
+          `Updated Call (${cleanCall}) & WhatsApp (${cleanWa})`,
+          'blue',
+        );
+        return true;
+      } catch (err) {
+        reportMutationError(err, 'Could not update store contact numbers');
+        return false;
+      }
+    },
+    [pushToast, reportMutationError],
+  );
+
   const liveNonCancelledOrders = useMemo(
     () =>
       orders.filter(
@@ -1884,7 +1989,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       averageOrderValue,
       lowStockAlerts,
       categoryStats,
-      advanceOrderStatus,
+      updatingOrderIds,
       updateOrderStatus,
       assignCourier,
       updateVariationStock,
@@ -1909,6 +2014,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       setResetDataModalOpen,
       mockDataRemoved,
       mockDataSummary,
+      storeContact,
+      storeContactModalOpen,
+      setStoreContactModalOpen,
+      updateStoreContact,
       removeMockModalOpen,
       setRemoveMockModalOpen,
       removeMockData,
@@ -1953,7 +2062,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       averageOrderValue,
       lowStockAlerts,
       categoryStats,
-      advanceOrderStatus,
+      updatingOrderIds,
       updateOrderStatus,
       assignCourier,
       updateVariationStock,
@@ -1978,6 +2087,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       setResetDataModalOpen,
       mockDataRemoved,
       mockDataSummary,
+      storeContact,
+      storeContactModalOpen,
+      setStoreContactModalOpen,
+      updateStoreContact,
       removeMockModalOpen,
       setRemoveMockModalOpen,
       removeMockData,

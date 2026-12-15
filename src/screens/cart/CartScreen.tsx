@@ -52,6 +52,7 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
   const {
     cart,
     cartTotals,
+    isFirstOrderEligible,
     products,
     wishlist,
     updateCartQuantity,
@@ -351,6 +352,34 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
                 />
               </View>
 
+              {isFirstOrderEligible ? (
+                <View
+                  style={[
+                    styles.deliveryBanner,
+                    {
+                      backgroundColor: colors.successSoft,
+                      borderColor: colors.successBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.deliveryBannerTop}>
+                    <Ionicons
+                      name="gift-outline"
+                      size={18}
+                      color={colors.success}
+                    />
+                    <Text
+                      style={[
+                        styles.deliveryBannerText,
+                        { color: colors.success },
+                      ]}
+                    >
+                      {t('cart.firstOrderBadge')}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
               {/* Cart Items List */}
               <View style={styles.itemsList}>
                 {cart.map((item) => {
@@ -641,6 +670,24 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
                       </Text>
                       <RiyalPrice
                         amount={cartTotals.savings}
+                        prefix="-"
+                        style={[styles.summaryVal, { color: colors.success }]}
+                      />
+                    </View>
+                  ) : null}
+
+                  {cartTotals.firstOrderDiscount > 0 ? (
+                    <View style={styles.summaryRow}>
+                      <Text
+                        style={[
+                          styles.summaryLabel,
+                          { color: colors.success, fontWeight: '700' },
+                        ]}
+                      >
+                        {t('cart.firstOrderDiscount')}
+                      </Text>
+                      <RiyalPrice
+                        amount={cartTotals.firstOrderDiscount}
                         prefix="-"
                         style={[styles.summaryVal, { color: colors.success }]}
                       />

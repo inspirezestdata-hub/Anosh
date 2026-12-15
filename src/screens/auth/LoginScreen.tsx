@@ -33,6 +33,7 @@ import {
   triggerLayoutEase,
 } from '../../components/Motion';
 import {
+  formatStoreWhatsAppDigits,
   validateEmail,
   validatePassword,
   validatePhone,
@@ -138,6 +139,7 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
   const { t } = useLanguage();
   const isFocused = useIsFocused();
   const {
+    storeContact,
     login,
     register,
     loginDemoUser,
@@ -311,7 +313,8 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
     ]
       .filter(Boolean)
       .join(' | ');
-    const url = `https://wa.me/97339255091?text=${encodeURIComponent(details)}`;
+    const waDigits = formatStoreWhatsAppDigits(storeContact.whatsappNumber);
+    const url = `https://wa.me/${waDigits}?text=${encodeURIComponent(details)}`;
     Linking.openURL(url).catch(() => {});
   };
 
@@ -761,7 +764,9 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
                   >
                     <Ionicons name="logo-whatsapp" size={15} color="#86EFAC" />
                     <Text style={styles.whatsappSupportText}>
-                      {t('auth.whatsappSupport')}
+                      {t('auth.whatsappSupport', {
+                        phone: storeContact.whatsappNumber,
+                      })}
                     </Text>
                   </Pressable>
                 </View>

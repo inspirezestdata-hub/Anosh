@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   MapPin,
   Phone,
@@ -7,14 +8,17 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { OrderStatusBadge } from '../components/StatusBadge';
+import { OrderStatusBadge, OrderStatusSelect } from '../components/StatusBadge';
 import { useAdmin } from '../context/AdminContext';
 import { formatBhd, getImageUrl } from '../data/seed';
 import { getStatusLabel } from '../i18n/strings';
 import { Order, OrderStatus } from '../types';
 
-const STATUS_TABS: ('all' | OrderStatus)[] = [
+type OrderTabFilter = 'all' | 'cancel_requests' | OrderStatus;
+
+const STATUS_TABS: OrderTabFilter[] = [
   'all',
+  'cancel_requests',
   'pending',
   'accepted',
   'processing',
@@ -23,6 +27,15 @@ const STATUS_TABS: ('all' | OrderStatus)[] = [
   'rejected',
   'cancelled',
 ];
+
+function isActiveCancelRequest(order: Order): boolean {
+  return (
+    Boolean(order.cancellationRequested) &&
+    order.status !== 'cancelled' &&
+    order.status !== 'rejected' &&
+    order.status !== 'delivered'
+  );
+}
 
 function isTerminalStatus(status: OrderStatus): boolean {
   return (
@@ -38,17 +51,26 @@ export const OrdersView: React.FC = () => {
     language,
     t,
     globalQuery,
-    advanceOrderStatus,
+    updatingOrderIds,
     updateOrderStatus,
   } = useAdmin();
 
-  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<OrderTabFilter>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+
+  const pendingCancelRequestsCount = useMemo(
+    () => orders.filter(isActiveCancelRequest).length,
+    [orders],
+  );
 
   const filteredOrders = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
     return orders.filter((o) => {
-      if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (statusFilter === 'cancel_requests') {
+        if (!isActiveCancelRequest(o)) return false;
+      } else if (statusFilter !== 'all' && o.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return `${o.orderNumber} ${o.customerName} ${o.city} ${o.items
         .map((i) => i.productName)
@@ -76,13 +98,42 @@ export const OrdersView: React.FC = () => {
         </div>
       </div>
 
+      {/* Active Cancellation Request Banner */}
+      {pendingCancelRequestsCount > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F59E0B] bg-[#FEF3C7] px-4 py-3 text-xs text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/35 dark:text-[#FDE68A]">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
+            <div>
+              <p className="font-bold">
+                {pendingCancelRequestsCount}{' '}
+                {pendingCancelRequestsCount === 1
+                  ? 'customer cancellation request awaiting approval'
+                  : 'customer cancellation requests awaiting approval'}
+              </p>
+              <p className="text-[11px] opacity-90">
+                Review each request and click Approve &amp; Cancel to cancel the order and restore inventory.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('cancel_requests')}
+            className="cursor-pointer rounded-xl bg-[#9E1B2A] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#7F1522]"
+          >
+            {t('cancellationRequestsTab')} ({pendingCancelRequestsCount})
+          </button>
+        </div>
+      ) : null}
+
       {/* Status Filter Pills */}
       <div className="scrollbar-none flex w-full min-w-0 gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {STATUS_TABS.map((status) => {
           const count =
             status === 'all'
               ? orders.length
-              : orders.filter((o) => o.status === status).length;
+              : status === 'cancel_requests'
+                ? pendingCancelRequestsCount
+                : orders.filter((o) => o.status === status).length;
           const active = statusFilter === status;
           return (
             <button
@@ -92,13 +143,17 @@ export const OrdersView: React.FC = () => {
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                 active
                   ? 'border-[#9E1B2A] bg-[#9E1B2A] text-white'
-                  : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-[#273552] dark:bg-[#151E32] dark:text-[#CBD5E1]'
+                  : status === 'cancel_requests' && pendingCancelRequestsCount > 0
+                    ? 'border-[#F59E0B] bg-[#FEF3C7] text-[#92400E] hover:bg-[#FDE68A]/70 dark:border-[#92400E] dark:bg-[#78350F]/40 dark:text-[#FDE68A]'
+                    : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-[#273552] dark:bg-[#151E32] dark:text-[#CBD5E1]'
               }`}
             >
               <span>
                 {status === 'all'
                   ? t('allStatuses')
-                  : getStatusLabel(language, status)}
+                  : status === 'cancel_requests'
+                    ? t('cancellationRequestsTab')
+                    : getStatusLabel(language, status)}
               </span>
               <span
                 className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -142,6 +197,11 @@ export const OrdersView: React.FC = () => {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <OrderStatusBadge status={order.status} language={language} />
+                    {isActiveCancelRequest(order) && (
+                      <span className="rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/50 dark:text-[#FDE68A]">
+                        {t('cancellationInReviewBadge')}
+                      </span>
+                    )}
                     {order.deliverySpeed === 'fast' && (
                       <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:bg-[#78350F] dark:text-[#FDE68A]">
                         FAST 4h
@@ -176,33 +236,60 @@ export const OrdersView: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {order.status === 'pending' ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {isActiveCancelRequest(order) ? (
                     <>
                       <button
                         type="button"
+                        disabled={Boolean(updatingOrderIds[order.id])}
+                        onClick={() => updateOrderStatus(order.id, 'cancelled')}
+                        className="cursor-pointer rounded-xl bg-[#9E1B2A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
+                      >
+                        {t('approveCancelOrder')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(updatingOrderIds[order.id])}
+                        onClick={() =>
+                          updateOrderStatus(order.id, order.status, {
+                            dismissCancellationRequest: true,
+                          })
+                        }
+                        className="cursor-pointer rounded-xl border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-semibold text-[#475569] hover:text-[#0F172A] disabled:cursor-wait disabled:opacity-60 dark:border-[#334155] dark:bg-[#151E32] dark:text-[#CBD5E1]"
+                      >
+                        {t('declineCancelRequest')}
+                      </button>
+                    </>
+                  ) : null}
+                  {order.status === 'pending' && !isActiveCancelRequest(order) ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(updatingOrderIds[order.id])}
                         onClick={() => updateOrderStatus(order.id, 'accepted')}
-                        className="flex-1 cursor-pointer rounded-xl bg-[#9E1B2A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#7F1522]"
+                        className="cursor-pointer rounded-xl bg-[#9E1B2A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
                       >
                         {t('acceptOrder')}
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(updatingOrderIds[order.id])}
                         onClick={() => updateOrderStatus(order.id, 'rejected')}
-                        className="cursor-pointer rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-xs font-bold text-[#991B1B] transition hover:bg-[#FEE2E2] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                        className="cursor-pointer rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-xs font-bold text-[#991B1B] transition hover:bg-[#FEE2E2] disabled:cursor-wait disabled:opacity-60 dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
                       >
                         {t('rejectOrder')}
                       </button>
                     </>
-                  ) : !isTerminalStatus(order.status) ? (
-                    <button
-                      type="button"
-                      onClick={() => advanceOrderStatus(order.id)}
-                      className="flex-1 cursor-pointer rounded-xl bg-[#9E1B2A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#7F1522]"
-                    >
-                      {t('advanceStatus')}
-                    </button>
                   ) : null}
+                  <OrderStatusSelect
+                    status={order.status}
+                    language={language}
+                    disabled={Boolean(updatingOrderIds[order.id])}
+                    onChange={(nextStatus) =>
+                      updateOrderStatus(order.id, nextStatus)
+                    }
+                    className="min-w-[132px] flex-1"
+                  />
                   <button
                     type="button"
                     onClick={() => setSelectedOrderId(order.id)}
@@ -283,43 +370,80 @@ export const OrdersView: React.FC = () => {
                       {formatBhd(order.total)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <OrderStatusBadge
-                        status={order.status}
-                        language={language}
-                      />
+                      <div className="flex flex-col items-start gap-1">
+                        <OrderStatusBadge
+                          status={order.status}
+                          language={language}
+                        />
+                        {isActiveCancelRequest(order) && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/50 dark:text-[#FDE68A]">
+                            <AlertTriangle className="h-3 w-3" />
+                            {t('cancellationInReviewBadge')}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {order.status === 'pending' ? (
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {isActiveCancelRequest(order) ? (
                           <>
                             <button
                               type="button"
+                              disabled={Boolean(updatingOrderIds[order.id])}
+                              onClick={() =>
+                                updateOrderStatus(order.id, 'cancelled')
+                              }
+                              className="cursor-pointer rounded-lg bg-[#9E1B2A] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
+                            >
+                              {t('approveCancelOrder')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(updatingOrderIds[order.id])}
+                              onClick={() =>
+                                updateOrderStatus(order.id, order.status, {
+                                  dismissCancellationRequest: true,
+                                })
+                              }
+                              className="cursor-pointer rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-[11px] font-semibold text-[#475569] hover:text-[#0F172A] disabled:cursor-wait disabled:opacity-60 dark:border-[#334155] dark:text-[#CBD5E1]"
+                            >
+                              {t('declineCancelRequest')}
+                            </button>
+                          </>
+                        ) : null}
+                        {order.status === 'pending' && !isActiveCancelRequest(order) ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={Boolean(updatingOrderIds[order.id])}
                               onClick={() =>
                                 updateOrderStatus(order.id, 'accepted')
                               }
-                              className="cursor-pointer rounded-lg bg-[#9E1B2A] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#7F1522]"
+                              className="cursor-pointer rounded-lg bg-[#9E1B2A] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
                             >
                               {t('acceptOrder')}
                             </button>
                             <button
                               type="button"
+                              disabled={Boolean(updatingOrderIds[order.id])}
                               onClick={() =>
                                 updateOrderStatus(order.id, 'rejected')
                               }
-                              className="cursor-pointer rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] font-bold text-[#991B1B] transition hover:bg-[#FEE2E2] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                              className="cursor-pointer rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] font-bold text-[#991B1B] transition hover:bg-[#FEE2E2] disabled:cursor-wait disabled:opacity-60 dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
                             >
                               {t('rejectOrder')}
                             </button>
                           </>
-                        ) : !isTerminalStatus(order.status) ? (
-                          <button
-                            type="button"
-                            onClick={() => advanceOrderStatus(order.id)}
-                            className="cursor-pointer rounded-lg bg-[#9E1B2A] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#7F1522]"
-                          >
-                            {t('advanceStatus')}
-                          </button>
                         ) : null}
+                        <OrderStatusSelect
+                          compact
+                          status={order.status}
+                          language={language}
+                          disabled={Boolean(updatingOrderIds[order.id])}
+                          onChange={(nextStatus) =>
+                            updateOrderStatus(order.id, nextStatus)
+                          }
+                        />
                         <button
                           type="button"
                           onClick={() => setSelectedOrderId(order.id)}
@@ -355,11 +479,17 @@ export const OrdersView: React.FC = () => {
                   <h2 className="font-display text-xl font-extrabold text-[#0F172A] dark:text-white">
                     {selectedOrder.customerName}
                   </h2>
-                  <div className="mt-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <OrderStatusBadge
                       status={selectedOrder.status}
                       language={language}
                     />
+                    {isActiveCancelRequest(selectedOrder) && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/50 dark:text-[#FDE68A]">
+                        <AlertTriangle className="h-3 w-3" />
+                        {t('cancellationInReviewBadge')}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
@@ -453,6 +583,14 @@ export const OrdersView: React.FC = () => {
                       : formatBhd(selectedOrder.deliveryFee)}
                   </span>
                 </div>
+                {(selectedOrder.firstOrderDiscount ?? 0) > 0 ? (
+                  <div className="flex justify-between font-bold text-emerald-700 dark:text-emerald-400">
+                    <span>First Order Discount</span>
+                    <span className="tabular-nums">
+                      -{formatBhd(selectedOrder.firstOrderDiscount ?? 0)}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-sm font-extrabold text-[#0F172A] dark:border-[#273552] dark:text-white">
                   <span>Total COD Due</span>
                   <span className="tabular-nums text-[#9E1B2A] dark:text-[#FF8FA3]">
@@ -463,53 +601,98 @@ export const OrdersView: React.FC = () => {
             </div>
 
             {/* Footer Controls */}
-            {!isTerminalStatus(selectedOrder.status) ? (
-              <div className="mt-6 flex flex-wrap gap-2 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
-                {selectedOrder.status === 'pending' ? (
-                  <>
+            <div className="mt-6 space-y-3 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
+              {isActiveCancelRequest(selectedOrder) ? (
+                <div className="space-y-2 rounded-2xl border border-[#F59E0B] bg-[#FEF3C7] p-3 text-xs text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/40 dark:text-[#FDE68A]">
+                  <p className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
+                    <span>{t('cancellationInReviewBadge')}</span>
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
+                      disabled={Boolean(updatingOrderIds[selectedOrder.id])}
                       onClick={() =>
-                        updateOrderStatus(selectedOrder.id, 'accepted')
+                        updateOrderStatus(selectedOrder.id, 'cancelled')
                       }
-                      className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#7F1522]"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>{t('acceptOrder')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateOrderStatus(selectedOrder.id, 'rejected')
-                      }
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2.5 text-xs font-bold text-[#991B1B] hover:bg-[#FEE2E2] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                      className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3 py-2 text-xs font-bold text-white hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
                     >
                       <XCircle className="h-4 w-4" />
-                      <span>{t('rejectOrder')}</span>
+                      <span>{t('approveCancelOrder')}</span>
                     </button>
-                  </>
-                ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                      onClick={() =>
+                        updateOrderStatus(
+                          selectedOrder.id,
+                          selectedOrder.status,
+                          { dismissCancellationRequest: true },
+                        )
+                      }
+                      className="cursor-pointer rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#475569] hover:text-[#0F172A] disabled:cursor-wait disabled:opacity-60 dark:border-[#334155] dark:bg-[#151E32] dark:text-[#CBD5E1]"
+                    >
+                      {t('declineCancelRequest')}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold tracking-wide text-[#64748B] uppercase dark:text-[#94A3B8]">
+                  {t('orderStatusLabel')}
+                </label>
+                <OrderStatusSelect
+                  status={selectedOrder.status}
+                  language={language}
+                  disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                  onChange={(nextStatus) =>
+                    updateOrderStatus(selectedOrder.id, nextStatus)
+                  }
+                  className="w-full"
+                />
+              </div>
+              {!isTerminalStatus(selectedOrder.status) ? (
+                <div className="flex flex-wrap gap-2">
+                  {selectedOrder.status === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                        onClick={() =>
+                          updateOrderStatus(selectedOrder.id, 'accepted')
+                        }
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>{t('acceptOrder')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                        onClick={() =>
+                          updateOrderStatus(selectedOrder.id, 'rejected')
+                        }
+                        className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2.5 text-xs font-bold text-[#991B1B] hover:bg-[#FEE2E2] disabled:cursor-wait disabled:opacity-60 dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                      >
+                        <XCircle className="h-4 w-4" />
+                        <span>{t('rejectOrder')}</span>
+                      </button>
+                    </>
+                  ) : null}
                   <button
                     type="button"
-                    onClick={() => advanceOrderStatus(selectedOrder.id)}
-                    className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3 py-2.5 text-xs font-bold text-white hover:bg-[#7F1522]"
+                    disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                    onClick={() =>
+                      updateOrderStatus(selectedOrder.id, 'cancelled')
+                    }
+                    className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs font-bold text-[#475569] hover:bg-[#F1F5F9] disabled:cursor-wait disabled:opacity-60 dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#CBD5E1]"
                   >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>{t('advanceStatus')}</span>
+                    <XCircle className="h-4 w-4" />
+                    <span>{t('cancelOrder')}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateOrderStatus(selectedOrder.id, 'cancelled')
-                  }
-                  className="flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs font-bold text-[#475569] hover:bg-[#F1F5F9] dark:border-[#334155] dark:bg-[#1E293B] dark:text-[#CBD5E1]"
-                >
-                  <XCircle className="h-4 w-4" />
-                  <span>{t('cancelOrder')}</span>
-                </button>
-              </div>
-            ) : null}
+                </div>
+              ) : null}
+            </div>
           </aside>
         </div>
       ) : null}

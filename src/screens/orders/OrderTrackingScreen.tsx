@@ -19,7 +19,9 @@ import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
 import {
+  canCustomerCancelOrder,
   getOrderStatusLabel,
+  isCancellationInReview,
   ORDER_STEPS,
 } from '../../utils/orderLogic';
 import { formatDateShort, formatTimeShort } from '../../utils/validation';
@@ -31,6 +33,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
   const { t, getOrderStatusText } = useLanguage();
   const { orders, cancelOrder, reorder } = useApp();
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const { refreshControl } = usePullToRefresh();
 
   const order = orders.find((o) => o.id === route.params.orderId);
@@ -56,10 +59,11 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
     );
   }
 
-  const canCancel =
-    order.status === 'pending' ||
-    order.status === 'accepted' ||
-    order.status === 'processing';
+  const canCancel = canCustomerCancelOrder(
+    order.status,
+    order.cancellationRequested,
+  );
+  const isInReview = isCancellationInReview(order);
   const isRejected = order.status === 'rejected';
   const isCancelled = order.status === 'cancelled';
   const isFailed = isCancelled || isRejected;
@@ -150,6 +154,44 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
               : order.estimatedDelivery}
           </Text>
         </View>
+
+        {isInReview ? (
+          <View
+            style={[
+              styles.card,
+              SHADOWS.card,
+              {
+                backgroundColor: '#FEF3C7',
+                borderColor: '#F59E0B',
+                flexDirection: 'row',
+                alignItems: 'center',
+              },
+            ]}
+          >
+            <Ionicons
+              name="time-outline"
+              size={22}
+              color="#B45309"
+              accessible={false}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.cardTitle, { color: '#92400E', fontSize: 14.5 }]}>
+                {t('orders.cancellationInReview')}
+              </Text>
+              <Text style={{ fontFamily: FONTS.body, fontSize: 12.5, color: '#B45309' }}>
+                {t('orders.cancellationInReviewSub')}
+              </Text>
+            </View>
+          </View>
+        ) : canCancel ? (
+          <AnoshButton
+            label={t('tracking.cancelOrder')}
+            variant="softDanger"
+            icon="close-circle-outline"
+            pill
+            onPress={() => setCancelModalOpen(true)}
+          />
+        ) : null}
 
         {/* Horizontal 5-Step Stepper */}
         {!isFailed ? (
@@ -395,6 +437,19 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
             style={[styles.billDivider, { backgroundColor: colors.border }]}
           />
 
+          {(order.firstOrderDiscount ?? 0) > 0 ? (
+            <View style={[styles.totalRow, { marginBottom: 6 }]}>
+              <Text style={[styles.itemSub, { color: colors.success, fontWeight: '700' }]}>
+                {t('cart.firstOrderDiscount')}
+              </Text>
+              <RiyalPrice
+                amount={order.firstOrderDiscount ?? 0}
+                prefix="-"
+                style={[styles.itemPrice, { color: colors.success }]}
+              />
+            </View>
+          ) : null}
+
           <View style={styles.totalRow}>
             <Text style={[styles.totalLabel, { color: colors.textPrimary }]}>
               Total (Cash on Delivery)
@@ -407,14 +462,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         {/* Actions */}
-        {canCancel ? (
-          <AnoshButton
-            label={t('tracking.cancelOrder')}
-            variant="softDanger"
-            icon="close-circle-outline"
-            onPress={() => setCancelModalOpen(true)}
-          />
-        ) : (
+        {!canCancel ? (
           <AnoshButton
             label={t('tracking.reorderAll')}
             icon="refresh-outline"
@@ -426,7 +474,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
               }
             }}
           />
-        )}
+        ) : null}
         </RevealView>
       </ScrollView>
 
@@ -438,10 +486,17 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
         cancelLabel={t('common.cancel')}
         tone="red"
         icon="alert-circle-outline"
+        loading={cancelling}
         onCancel={() => setCancelModalOpen(false)}
-        onConfirm={() => {
-          setCancelModalOpen(false);
-          cancelOrder(order.id);
+        onConfirm={async () => {
+          if (cancelling) return;
+          setCancelling(true);
+          try {
+            await cancelOrder(order.id);
+          } finally {
+            setCancelling(false);
+            setCancelModalOpen(false);
+          }
         }}
       />
     </SafeScreen>

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   CheckCircle2,
   PackagePlus,
+  Phone,
   ShoppingBag,
   Trash2,
   TrendingUp,
@@ -13,7 +14,11 @@ import {
 import { useAdmin } from '../context/AdminContext';
 import { formatBhd, getImageUrl } from '../data/seed';
 import { RevenueChart } from '../components/RevenueChart';
-import { OrderStatusBadge, StockStatusBadge } from '../components/StatusBadge';
+import {
+  OrderStatusBadge,
+  OrderStatusSelect,
+  StockStatusBadge,
+} from '../components/StatusBadge';
 
 export const DashboardView: React.FC = () => {
   const {
@@ -31,10 +36,13 @@ export const DashboardView: React.FC = () => {
     products,
     globalQuery,
     restockVariation,
-    advanceOrderStatus,
+    updatingOrderIds,
+    updateOrderStatus,
     setSection,
     mockDataSummary,
     setRemoveMockModalOpen,
+    storeContact,
+    setStoreContactModalOpen,
   } = useAdmin();
 
   const totalSkus = products.reduce((sum, p) => sum + p.variations.length, 0);
@@ -95,6 +103,16 @@ export const DashboardView: React.FC = () => {
           >
             <PackagePlus className="h-4 w-4" />
             <span>{t('addProduct')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStoreContactModalOpen(true)}
+            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/15 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-white/25"
+          >
+            <Phone className="h-4 w-4" />
+            <span>
+              {t('editContactNumbers')} ({storeContact.callNumber})
+            </span>
           </button>
         </div>
       </div>
@@ -424,7 +442,14 @@ export const DashboardView: React.FC = () => {
                         {order.customerName} • {order.city}
                       </p>
                     </div>
-                    <OrderStatusBadge status={order.status} language={language} />
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <OrderStatusBadge status={order.status} language={language} />
+                      {order.cancellationRequested ? (
+                        <span className="rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/50 dark:text-[#FDE68A]">
+                          {t('cancellationInReviewBadge')}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2 dark:border-[#273552]">
@@ -433,27 +458,24 @@ export const DashboardView: React.FC = () => {
                         {formatBhd(order.total)}
                       </p>
                     </div>
-                    {order.status !== 'delivered' &&
-                    order.status !== 'rejected' &&
-                    order.status !== 'cancelled' ? (
-                      <button
-                        type="button"
-                        onClick={() => advanceOrderStatus(order.id)}
-                        className="cursor-pointer rounded-lg border border-[#FCA5A5] bg-[#FFE4E6] px-3 py-2 text-xs font-bold text-[#9E1B2A] transition hover:bg-[#9E1B2A] hover:text-white dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FF8FA3]"
-                      >
-                        {order.status === 'pending'
-                          ? t('acceptOrder')
-                          : t('advanceStatus')}
-                      </button>
-                    ) : (
+                    <div className="flex items-center gap-1.5">
+                      <OrderStatusSelect
+                        compact
+                        status={order.status}
+                        language={language}
+                        disabled={Boolean(updatingOrderIds[order.id])}
+                        onChange={(nextStatus) =>
+                          updateOrderStatus(order.id, nextStatus)
+                        }
+                      />
                       <button
                         type="button"
                         onClick={() => setSection('orders')}
-                        className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#64748B] hover:text-[#0F172A] dark:border-[#273552] dark:bg-[#151E32] dark:text-[#94A3B8]"
+                        className="cursor-pointer rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] dark:border-[#273552] dark:bg-[#151E32] dark:text-[#94A3B8]"
                       >
                         Details
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
               ))
@@ -499,33 +521,37 @@ export const DashboardView: React.FC = () => {
                         {formatBhd(order.total)}
                       </td>
                       <td className="py-3 pr-3">
-                        <OrderStatusBadge
-                          status={order.status}
-                          language={language}
-                        />
+                        <div className="flex flex-col items-start gap-1">
+                          <OrderStatusBadge
+                            status={order.status}
+                            language={language}
+                          />
+                          {order.cancellationRequested ? (
+                            <span className="rounded-full border border-[#F59E0B] bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/50 dark:text-[#FDE68A]">
+                              {t('cancellationInReviewBadge')}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="py-3 text-right">
-                        {order.status !== 'delivered' &&
-                        order.status !== 'rejected' &&
-                        order.status !== 'cancelled' ? (
-                          <button
-                            type="button"
-                            onClick={() => advanceOrderStatus(order.id)}
-                            className="cursor-pointer rounded-lg border border-[#FCA5A5] bg-[#FFE4E6] px-2.5 py-1.5 text-[11px] font-bold text-[#9E1B2A] transition hover:bg-[#9E1B2A] hover:text-white dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FF8FA3]"
-                          >
-                            {order.status === 'pending'
-                              ? t('acceptOrder')
-                              : t('advanceStatus')}
-                          </button>
-                        ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          <OrderStatusSelect
+                            compact
+                            status={order.status}
+                            language={language}
+                            disabled={Boolean(updatingOrderIds[order.id])}
+                            onChange={(nextStatus) =>
+                              updateOrderStatus(order.id, nextStatus)
+                            }
+                          />
                           <button
                             type="button"
                             onClick={() => setSection('orders')}
-                            className="cursor-pointer rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] dark:border-[#273552] dark:text-[#94A3B8]"
+                            className="cursor-pointer rounded-xl border border-[#E2E8F0] px-2.5 py-1.5 text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] dark:border-[#273552] dark:text-[#94A3B8]"
                           >
                             Details
                           </button>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   ))
