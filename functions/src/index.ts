@@ -530,7 +530,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       status: 'pending' as OrderStatus,
       estimatedDelivery: deliveryEta,
       deliveryWindow: deliveryEta,
-      courierName: 'Marcus Vance',
+      courierName: 'Anosh Dispatch',
       courierPhone: '+973 3925 5091',
       createdAt: iso,
       updatedAt: iso,

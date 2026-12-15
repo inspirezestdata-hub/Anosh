@@ -599,7 +599,6 @@ export const BrandArtwork: React.FC<BrandArtworkProps> = ({ brandId }) => {
       );
 
     case 'FrostDew':
-    default:
       return (
         <View style={[styles.artworkStage, { backgroundColor: '#F0FDF4' }]}>
           <Svg viewBox="0 0 180 110" width="100%" height="100%">
@@ -642,6 +641,42 @@ export const BrandArtwork: React.FC<BrandArtworkProps> = ({ brandId }) => {
           </Svg>
         </View>
       );
+
+    default: {
+      const cleanName = brandId.trim() || 'Anosh';
+      return (
+        <View style={styles.artworkStage}>
+          <Svg viewBox="0 0 180 110" width="90%" height="90%">
+            <Defs>
+              <LinearGradient id="customBrandGrad" x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0" stopColor="#0284C7" />
+                <Stop offset="1" stopColor="#0E3B66" />
+              </LinearGradient>
+            </Defs>
+            <Path
+              d="M90 14 C90 14 112 39 112 53 A22 22 0 1 1 68 53 C68 39 90 14 90 14 Z"
+              fill="url(#customBrandGrad)"
+              opacity={0.14}
+            />
+            <Path
+              d="M90 22 C90 22 104 39 104 49 A14 14 0 1 1 76 49 C76 39 90 22 90 22 Z"
+              fill="url(#customBrandGrad)"
+            />
+            <SvgText
+              x="90"
+              y="92"
+              fill="#0E3B66"
+              fontSize="14.5"
+              fontWeight="700"
+              letterSpacing="1"
+              textAnchor="middle"
+            >
+              {cleanName.toUpperCase().slice(0, 14)}
+            </SvgText>
+          </Svg>
+        </View>
+      );
+    }
   }
 };
 

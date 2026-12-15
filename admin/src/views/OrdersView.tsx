@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { OrderStatusBadge } from '../components/StatusBadge';
 import { useAdmin } from '../context/AdminContext';
-import { COURIERS, formatBhd, getImageUrl } from '../data/seed';
+import { formatBhd, getImageUrl } from '../data/seed';
 import { getStatusLabel } from '../i18n/strings';
 import { Order, OrderStatus } from '../types';
 
@@ -40,7 +40,6 @@ export const OrdersView: React.FC = () => {
     globalQuery,
     advanceOrderStatus,
     updateOrderStatus,
-    assignCourier,
   } = useAdmin();
 
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
@@ -51,7 +50,7 @@ export const OrdersView: React.FC = () => {
     return orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
       if (!q) return true;
-      return `${o.orderNumber} ${o.customerName} ${o.city} ${o.courierName} ${o.items
+      return `${o.orderNumber} ${o.customerName} ${o.city} ${o.items
         .map((i) => i.productName)
         .join(' ')}`
         .toLowerCase()
@@ -169,18 +168,9 @@ export const OrdersView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between gap-3 border-t border-[#E2E8F0] pt-2.5 dark:border-[#273552]">
-                  <select
-                    value={order.courierName}
-                    aria-label={`Assign courier for ${order.orderNumber}`}
-                    onChange={(e) => assignCourier(order.id, e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] dark:border-[#273552] dark:bg-[#151E32] dark:text-white"
-                  >
-                    {COURIERS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    COD (Cash or BenefitPay)
+                  </span>
                   <span className="tabular-nums shrink-0 text-sm font-extrabold text-[#0F172A] dark:text-white">
                     {formatBhd(order.total)}
                   </span>
@@ -233,7 +223,6 @@ export const OrdersView: React.FC = () => {
                 <th className="px-4 py-3 font-semibold">Order ID</th>
                 <th className="px-4 py-3 font-semibold">Customer &amp; City</th>
                 <th className="px-4 py-3 font-semibold">Items</th>
-                <th className="px-4 py-3 font-semibold">Courier</th>
                 <th className="px-4 py-3 font-semibold">Total (COD)</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 text-right font-semibold">Actions</th>
@@ -243,7 +232,7 @@ export const OrdersView: React.FC = () => {
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-10 text-center text-sm text-[#64748B]"
                   >
                     {t('noResults')}
@@ -289,22 +278,6 @@ export const OrdersView: React.FC = () => {
                         )}
                         <span>{order.deliveryWindow}</span>
                       </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <select
-                        value={order.courierName}
-                        aria-label={`Assign courier for ${order.orderNumber}`}
-                        onChange={(e) =>
-                          assignCourier(order.id, e.target.value)
-                        }
-                        className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-xs font-medium text-[#0F172A] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white"
-                      >
-                        {COURIERS.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
                     </td>
                     <td className="tabular-nums px-4 py-3.5 font-bold text-[#0F172A] dark:text-white">
                       {formatBhd(order.total)}
@@ -425,8 +398,9 @@ export const OrdersView: React.FC = () => {
                 <p className="flex items-center gap-2 text-[#475569] dark:text-[#CBD5E1]">
                   <Truck className="h-4 w-4 text-[#0284C7]" />
                   <span>
-                    Courier: <strong>{selectedOrder.courierName}</strong> (Cash
-                    or BenefitPay on Delivery)
+                    Payment Method:{' '}
+                    <strong>Cash on Delivery</strong> (Cash or BenefitPay on
+                    Delivery)
                   </span>
                 </p>
               </div>

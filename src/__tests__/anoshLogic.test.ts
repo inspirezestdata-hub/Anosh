@@ -25,6 +25,8 @@ import {
   getStockMeta,
   isActiveOrderStatus,
   normalizeOrderStatus,
+  normalizeVolumeToken,
+  productMatchesWaterVolume,
   resolveNotificationTarget,
   validateMinimumOrder,
 } from '../utils/orderLogic';
@@ -263,7 +265,7 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   assert.equal(fastOrderRes.order.deliveryFee, FAST_DELIVERY_FEE);
   assert.equal(fastOrderRes.order.estimatedDelivery, 'Fast Delivery (Within 4 hours)');
   assert.match(order.orderNumber, /^AN-\d{4}-1043$/);
-  assert.equal(order.courierName, 'Marcus Vance');
+  assert.equal(order.courierName, 'Anosh Dispatch');
   assert.equal(order.items.length, 1);
   assert.equal(order.timeline.length, 1);
   assert.equal(notification.orderId, order.id);
@@ -316,6 +318,32 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
     type: 'announcement',
   });
   assert.equal(inboxTarget.kind, 'inbox');
+
+  assert.equal(normalizeVolumeToken('1 Litre'), '1l');
+  assert.equal(normalizeVolumeToken('300 ml'), '300ml');
+  assert.equal(normalizeVolumeToken('1000ml'), '1l');
+
+  const litreProd = INITIAL_PRODUCTS.find((p) => p.id === 'prod-water-mineral')!;
+  const jarProd = INITIAL_PRODUCTS.find((p) => p.id === 'prod-water-20l')!;
+  const oneLitreCat = {
+    id: 'vol-1l',
+    labelEn: '1 Litre',
+    labelAr: '١ لتر',
+    volumeMatch: '1l',
+    active: true,
+    sortOrder: 6,
+  };
+  const fourHundredMlCat = {
+    id: 'vol-400ml',
+    labelEn: '400ml',
+    labelAr: '٤٠٠ مل',
+    volumeMatch: '400ml',
+    active: true,
+    sortOrder: 4,
+  };
+  assert.equal(productMatchesWaterVolume(litreProd, oneLitreCat, 'Anosh Alpine'), true);
+  assert.equal(productMatchesWaterVolume(jarProd, oneLitreCat), false);
+  assert.equal(productMatchesWaterVolume(litreProd, fourHundredMlCat), false);
 });
 
 test('i18n translations provide complete English and Arabic parity across UI and catalog', () => {

@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   Smartphone,
   Sun,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ import { useAdmin } from '../context/AdminContext';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { AdminSection } from '../types';
 import { InstallAppModal } from './InstallAppModal';
+import { RemoveMockDataModal } from './RemoveMockDataModal';
+import { ResetDataWarningModal } from './ResetDataWarningModal';
 
 interface NavItem {
   id: AdminSection;
@@ -70,7 +73,12 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
     browserAlertPermission,
     requestBrowserAlerts,
     exportSnapshot,
-    resetDemoData,
+    resetDataModalOpen,
+    setResetDataModalOpen,
+    mockDataRemoved,
+    mockDataSummary,
+    removeMockModalOpen,
+    setRemoveMockModalOpen,
     adminUser,
     signOutAdmin,
     toast,
@@ -210,13 +218,43 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
           </button>
           <button
             type="button"
-            onClick={resetDemoData}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setResetDataModalOpen(true);
+            }}
             className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEE2E2] dark:border-[#7F1D2C] dark:bg-[#4A1822]/70 dark:text-[#FECACA] dark:hover:bg-[#4A1822]"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span className="truncate">{t('resetDemo')}</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setRemoveMockModalOpen(true);
+          }}
+          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+            mockDataRemoved && !mockDataSummary.hasAnyMockData
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-300'
+              : 'border-[#FCA5A5] bg-[#FFF1F2] text-[#9E1B2A] hover:bg-[#FFE4E6] dark:border-[#7F1D2C] dark:bg-[#3B121D] dark:text-[#FF8FA3]'
+          }`}
+        >
+          <span className="flex items-center gap-2 truncate">
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t('removeMockData')}</span>
+          </span>
+          {mockDataSummary.hasAnyMockData ? (
+            <span className="rounded-full bg-[#9E1B2A] px-1.5 py-0.5 text-[10px] font-bold text-white">
+              Active
+            </span>
+          ) : (
+            <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              Clean
+            </span>
+          )}
+        </button>
 
         {!isInstalled ? (
           <button
@@ -616,6 +654,16 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
         onClose={() => setInstallGuideOpen(false)}
         isIos={isIos}
         language={language}
+      />
+
+      <RemoveMockDataModal
+        open={removeMockModalOpen}
+        onClose={() => setRemoveMockModalOpen(false)}
+      />
+
+      <ResetDataWarningModal
+        open={resetDataModalOpen}
+        onClose={() => setResetDataModalOpen(false)}
       />
     </div>
   );

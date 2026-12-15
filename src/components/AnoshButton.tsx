@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -29,6 +29,7 @@ interface AnoshButtonProps {
   iconRight?: keyof typeof Ionicons.glyphMap;
   disabled?: boolean;
   loading?: boolean;
+  loadingLabel?: string;
   fullWidth?: boolean;
   compact?: boolean;
   pill?: boolean;
@@ -44,6 +45,7 @@ export const AnoshButton: React.FC<AnoshButtonProps> = ({
   iconRight,
   disabled = false,
   loading = false,
+  loadingLabel,
   fullWidth = true,
   compact = false,
   pill = false,
@@ -52,6 +54,32 @@ export const AnoshButton: React.FC<AnoshButtonProps> = ({
 }) => {
   const { colors } = useTheme();
   const pressScale = useRef(new Animated.Value(1)).current;
+  const loadingPulse = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!loading) {
+      loadingPulse.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(loadingPulse, {
+          toValue: 0.72,
+          duration: 520,
+          useNativeDriver: true,
+        }),
+        Animated.timing(loadingPulse, {
+          toValue: 1,
+          duration: 520,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [loading, loadingPulse]);
 
   const animateScale = (toValue: number) => {
     Animated.spring(pressScale, {
@@ -148,21 +176,35 @@ export const AnoshButton: React.FC<AnoshButtonProps> = ({
               backgroundColor: c.bg,
               borderColor: c.border,
               borderWidth: variant === 'outline' ? 1 : 0,
-              opacity: pressed ? 0.96 : 1,
+              opacity: pressed ? 0.96 : loading ? 0.92 : 1,
             },
             style,
           ];
         }}
       >
       {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={
-            variant === 'outline' || variant === 'ghost' || variant === 'soft'
-              ? colors.primaryDark
-              : colors.white
-          }
-        />
+        <Animated.View style={[styles.content, { opacity: loadingPulse }]}>
+          <ActivityIndicator
+            size="small"
+            color={
+              variant === 'outline' || variant === 'ghost' || variant === 'soft'
+                ? colors.primaryDark
+                : colors.white
+            }
+          />
+          {loadingLabel ? (
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.label,
+                compact ? styles.labelCompact : undefined,
+                { color: getColors(false).text },
+              ]}
+            >
+              {loadingLabel}
+            </Text>
+          ) : null}
+        </Animated.View>
       ) : (
         <View style={styles.content}>
           {icon ? (

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Droplets,
   Edit3,
   Eye,
   EyeOff,
@@ -12,8 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAdmin } from '../context/AdminContext';
-import { formatBhd, getImageUrl } from '../data/seed';
-import { CategoryMeta } from '../types';
+import {
+  formatBhd,
+  getImageUrl,
+  normalizeVolumeToken,
+  WATER_BRAND_OPTIONS,
+} from '../data/seed';
+import { CategoryMeta, WaterVolumeCategory } from '../types';
 
 const IMAGE_CHOICES = [
   'product-water-20l',
@@ -46,6 +52,32 @@ function slugifyCategory(input: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
+const VOLUME_PRESETS = [
+  { labelEn: '200ml', labelAr: '٢٠٠ مل', volumeMatch: '200ml' },
+  { labelEn: '250ml', labelAr: '٢٥٠ مل', volumeMatch: '250ml' },
+  { labelEn: '300ml', labelAr: '٣٠٠ مل', volumeMatch: '300ml' },
+  { labelEn: '330ml', labelAr: '٣٣٠ مل', volumeMatch: '330ml' },
+  { labelEn: '400ml', labelAr: '٤٠٠ مل', volumeMatch: '400ml' },
+  { labelEn: '500ml', labelAr: '٥٠٠ مل', volumeMatch: '500ml' },
+  { labelEn: '600ml', labelAr: '٦٠٠ مل', volumeMatch: '600ml' },
+  { labelEn: '1 Litre', labelAr: '١ لتر', volumeMatch: '1l' },
+  { labelEn: '1.5 Litre', labelAr: '١.٥ لتر', volumeMatch: '1.5l' },
+  { labelEn: '5 Litre', labelAr: '٥ لتر', volumeMatch: '5l' },
+  { labelEn: '18.9L / 5 Gal', labelAr: '١٨.٩ لتر', volumeMatch: '18.9l' },
+  { labelEn: '20 Litre', labelAr: '٢٠ لتر', volumeMatch: '20l' },
+] as const;
+
+interface WaterVolumeDraft {
+  isNew: boolean;
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  volumeMatch: string;
+  brandId: string;
+  active: boolean;
+  sortOrder: number;
+}
+
 interface CategoryDraft {
   isNew: boolean;
   id: string;
@@ -60,6 +92,8 @@ interface CategoryDraft {
 export const CategoriesView: React.FC = () => {
   const {
     categories,
+    waterVolumeCategories,
+    products,
     categoryStats,
     globalQuery,
     language,
@@ -68,18 +102,90 @@ export const CategoriesView: React.FC = () => {
     moveCategoryOrder,
     toggleCategoryActive,
     deleteCategory,
+    upsertWaterVolumeCategory,
+    moveWaterVolumeOrder,
+    toggleWaterVolumeActive,
+    deleteWaterVolumeCategory,
     openCategoryProducts,
   } = useAdmin();
 
   const [draft, setDraft] = useState<CategoryDraft | null>(null);
   const [slugEditedManually, setSlugEditedManually] = useState(false);
+  const [volDraft, setVolDraft] = useState<WaterVolumeDraft | null>(null);
+  const [volBrandFilter, setVolBrandFilter] = useState<string>('all');
+  const q = globalQuery.trim().toLowerCase();
+
+  const waterBrandChoices = useMemo(() => {
+    const names = new Set<string>(WATER_BRAND_OPTIONS.map((b) => b.id));
+    products
+      .filter((p) => p.category === 'water')
+      .forEach((p) =>
+        p.variations.forEach((v) => {
+          if (v.brand.trim()) names.add(v.brand.trim());
+        }),
+      );
+    return Array.from(names);
+  }, [products]);
+
+  const visibleWaterVolumes = useMemo(() => {
+    return waterVolumeCategories.filter((v) => {
+      if (volBrandFilter === '__global__' && v.brandId) return false;
+      if (
+        volBrandFilter !== 'all' &&
+        volBrandFilter !== '__global__' &&
+        v.brandId &&
+        v.brandId !== volBrandFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return `${v.labelEn} ${v.labelAr} ${v.volumeMatch} ${v.brandId ?? 'all brands'}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [q, volBrandFilter, waterVolumeCategories]);
+
+  const openNewWaterVolumeModal = () => {
+    setVolDraft({
+      isNew: true,
+      id: `vol-${Date.now()}`,
+      labelEn: '',
+      labelAr: '',
+      volumeMatch: '',
+      brandId:
+        volBrandFilter !== 'all' && volBrandFilter !== '__global__'
+          ? volBrandFilter
+          : '',
+      active: true,
+      sortOrder: waterVolumeCategories.length + 1,
+    });
+  };
+
+  const handleSaveWaterVolume = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!volDraft || !volDraft.labelEn.trim()) return;
+    const cleanEn = volDraft.labelEn.trim();
+    const slug = slugifyCategory(cleanEn) || `size_${Date.now()}`;
+    const item: WaterVolumeCategory = {
+      id: volDraft.isNew ? `vol-${slug}` : volDraft.id,
+      labelEn: cleanEn,
+      labelAr: volDraft.labelAr.trim() || cleanEn,
+      volumeMatch:
+        normalizeVolumeToken(volDraft.volumeMatch || cleanEn) ||
+        normalizeVolumeToken(cleanEn),
+      brandId: volDraft.brandId.trim() || undefined,
+      active: volDraft.active,
+      sortOrder: volDraft.sortOrder,
+    };
+    upsertWaterVolumeCategory(item);
+    setVolDraft(null);
+  };
 
   const statsByCatId = useMemo(
     () => new Map(categoryStats.map((s) => [s.category, s])),
     [categoryStats],
   );
 
-  const q = globalQuery.trim().toLowerCase();
   const visibleCategories = useMemo(
     () =>
       categories.filter((cat) => {
@@ -558,6 +664,286 @@ export const CategoriesView: React.FC = () => {
           </table>
         </div>
       </section>
+
+      {/* Water Brand Bottle Size Categories (`Categories -> Water -> Brand -> 300ml, 400ml, 1 Litre...`) */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5 dark:border-[#273552] dark:bg-[#151E32]">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E0F2FE] text-[#0284C7] dark:bg-[#0C4A6E] dark:text-[#38BDF8]">
+              <Droplets className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                {language === 'ar'
+                  ? 'فئات أحجام عبوات المياه (حسب الماركة)'
+                  : 'Water Brand Volume Categories (300ml, 400ml, 1 Litre...)'}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#94A3B8]">
+                Shown inside mobile navigation: Categories &rarr; Water &rarr;
+                Brand &rarr; Bottle Size
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter water size categories by brand"
+              value={volBrandFilter}
+              onChange={(e) => setVolBrandFilter(e.target.value)}
+              className="h-9 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-semibold text-[#0F172A] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white"
+            >
+              <option value="all">All Size Rules</option>
+              <option value="__global__">Global (All Water Brands)</option>
+              {waterBrandChoices.map((b) => (
+                <option key={b} value={b}>
+                  Brand: {b}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={openNewWaterVolumeModal}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A2C4D]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Water Size</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {visibleWaterVolumes.map((vol, idx) => (
+            <div
+              key={vol.id}
+              className={`flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFAFC] p-3 text-xs dark:border-[#273552] dark:bg-[#1E2A45] ${
+                !vol.active ? 'opacity-60' : ''
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="tabular-nums rounded-md bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]">
+                    #{idx + 1}
+                  </span>
+                  <span className="truncate font-bold text-[#0F172A] dark:text-white">
+                    {language === 'ar' ? vol.labelAr : vol.labelEn}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  Match: <code>{vol.volumeMatch}</code> &bull;{' '}
+                  {vol.brandId ? vol.brandId : 'All Water Brands'}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label={`Move ${vol.labelEn} up`}
+                  onClick={() => moveWaterVolumeOrder(vol.id, 'up')}
+                  className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0F172A] dark:hover:bg-[#151E32]"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Move ${vol.labelEn} down`}
+                  onClick={() => moveWaterVolumeOrder(vol.id, 'down')}
+                  className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0F172A] dark:hover:bg-[#151E32]"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Toggle ${vol.labelEn}`}
+                  onClick={() => toggleWaterVolumeActive(vol.id)}
+                  className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0284C7] dark:hover:bg-[#151E32]"
+                >
+                  {vol.active ? (
+                    <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Edit ${vol.labelEn}`}
+                  onClick={() =>
+                    setVolDraft({
+                      isNew: false,
+                      id: vol.id,
+                      labelEn: vol.labelEn,
+                      labelAr: vol.labelAr,
+                      volumeMatch: vol.volumeMatch,
+                      brandId: vol.brandId ?? '',
+                      active: vol.active,
+                      sortOrder: vol.sortOrder,
+                    })
+                  }
+                  className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0F172A] dark:hover:bg-[#151E32]"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete ${vol.labelEn}`}
+                  onClick={() => deleteWaterVolumeCategory(vol.id)}
+                  className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Add / Edit Water Volume Size Modal */}
+      {volDraft ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/50 backdrop-blur-xs"
+            onClick={() => setVolDraft(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={handleSaveWaterVolume}
+            className="relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl dark:border-[#273552] dark:bg-[#151E32]"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-[#E2E8F0] pb-3 dark:border-[#273552]">
+              <h2 className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                {volDraft.isNew
+                  ? 'Add Water Volume Category'
+                  : `Edit "${volDraft.labelEn}"`}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close volume dialog"
+                onClick={() => setVolDraft(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#1E2A45]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              <div>
+                <span className="block font-semibold text-[#64748B] dark:text-[#94A3B8]">
+                  Quick Size Presets
+                </span>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {VOLUME_PRESETS.map((preset) => (
+                    <button
+                      key={preset.labelEn}
+                      type="button"
+                      onClick={() =>
+                        setVolDraft({
+                          ...volDraft,
+                          labelEn: preset.labelEn,
+                          labelAr: preset.labelAr,
+                          volumeMatch: preset.volumeMatch,
+                        })
+                      }
+                      className="cursor-pointer rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:border-[#0284C7] hover:bg-[#EFF6FF] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white"
+                    >
+                      {preset.labelEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="block font-semibold">
+                Volume Label (English)
+                <input
+                  required
+                  value={volDraft.labelEn}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setVolDraft({
+                      ...volDraft,
+                      labelEn: val,
+                      volumeMatch: normalizeVolumeToken(val),
+                    });
+                  }}
+                  placeholder="e.g. 300ml, 400ml, 1 Litre"
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <label className="block font-semibold">
+                Arabic Label
+                <input
+                  value={volDraft.labelAr}
+                  onChange={(e) =>
+                    setVolDraft({ ...volDraft, labelAr: e.target.value })
+                  }
+                  placeholder="مثال: ٣٠٠ مل أو ١ لتر"
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block font-semibold">
+                  Water Brand Scope
+                  <select
+                    value={volDraft.brandId}
+                    onChange={(e) =>
+                      setVolDraft({ ...volDraft, brandId: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                  >
+                    <option value="">All Water Brands</option>
+                    {waterBrandChoices.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block font-semibold">
+                  Volume Match Key
+                  <input
+                    value={volDraft.volumeMatch}
+                    onChange={(e) =>
+                      setVolDraft({ ...volDraft, volumeMatch: e.target.value })
+                    }
+                    placeholder="e.g. 300ml, 1l"
+                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                  />
+                </label>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 pt-1 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={volDraft.active}
+                  onChange={(e) =>
+                    setVolDraft({ ...volDraft, active: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded accent-[#0E3B66]"
+                />
+                <span>Visible inside Water Brand navigation</span>
+              </label>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
+              <button
+                type="button"
+                onClick={() => setVolDraft(null)}
+                className="cursor-pointer rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#475569] dark:border-[#273552] dark:text-[#CBD5E1]"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="submit"
+                className="cursor-pointer rounded-xl bg-[#0E3B66] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C4D]"
+              >
+                {t('saveChanges')}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
 
       {/* Add / Edit Category Modal */}
       {draft ? (

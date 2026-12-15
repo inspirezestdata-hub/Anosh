@@ -31,6 +31,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import {
   BRANDS_BY_CATEGORY,
+  CategoryBrandMeta,
   SUBCATEGORIES_BY_CATEGORY,
 } from '../../data/catalog';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
@@ -66,7 +67,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
   const { language, t, getSubCategoryLabel } = useLanguage();
   const insets = useSafeAreaInsets();
-  const { categories, products, wishlist, addRecentSearch } = useApp();
+  const { categories, waterVolumeCategories, products, wishlist, addRecentSearch } = useApp();
   const { refreshControl } = usePullToRefresh();
 
   const [category, setCategory] = useState<ProductCategory | 'all'>(
@@ -79,6 +80,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
   const [sortBy, setSortBy] = useState<ProductSortOption>('popular');
   const [inStockOnly, setInStockOnly] = useState(false);
   const [selectedBrand, setSelectedBrand] = useState<string>('all');
+  const [selectedVolumeId, setSelectedVolumeId] = useState<string>('all');
   const [showAllInCategory, setShowAllInCategory] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showSearch, setShowSearch] = useState(
@@ -103,6 +105,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
       setCategory(route.params.initialCategory);
       setSubCategory(route.params.initialSubCategory ?? 'all');
       setSelectedBrand('all');
+      setSelectedVolumeId('all');
       setShowAllInCategory(false);
     } else if (route.params?.initialSubCategory !== undefined) {
       setSubCategory(route.params.initialSubCategory);
@@ -150,9 +153,46 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
       });
   }, [category]);
 
-  const categoryBrands = useMemo(
-    () => (category !== 'all' ? BRANDS_BY_CATEGORY[category] : undefined),
-    [category],
+  const categoryBrands = useMemo(() => {
+    if (category === 'all') return undefined;
+    const preset = BRANDS_BY_CATEGORY[category];
+    if (!preset) return undefined;
+    const merged: CategoryBrandMeta[] = [...preset];
+    const known = new Set(preset.map((b) => b.id.toLowerCase()));
+    products
+      .filter((p) => p.category === category)
+      .forEach((p) =>
+        p.variations.forEach((v) => {
+          const bName = v.brand.trim();
+          if (bName && !known.has(bName.toLowerCase())) {
+            known.add(bName.toLowerCase());
+            merged.push({
+              id: bName,
+              category,
+              enName: bName,
+              arName: bName,
+              subtitleEn: category === 'water' ? 'Pure Bottled Water' : 'Cold Beverages',
+              subtitleAr: category === 'water' ? 'مياه شرب نقية' : 'مشروبات باردة',
+              accentColor: '#0284C7',
+            });
+          }
+        }),
+      );
+    return merged;
+  }, [category, products]);
+
+  const brandWaterVolumes = useMemo(() => {
+    if (category !== 'water' || selectedBrand === 'all') return [];
+    return waterVolumeCategories
+      .filter(
+        (v) => v.active && (!v.brandId || v.brandId === selectedBrand),
+      )
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [category, selectedBrand, waterVolumeCategories]);
+
+  const selectedVolumeCategory = useMemo(
+    () => brandWaterVolumes.find((v) => v.id === selectedVolumeId) ?? null,
+    [brandWaterVolumes, selectedVolumeId],
   );
 
   const isShowingBrandsGrid =
@@ -187,10 +227,20 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
         subCategory,
         query,
         brand: selectedBrand,
+        volumeCategory: selectedVolumeCategory,
         inStockOnly,
         sortBy,
       }),
-    [products, category, subCategory, query, selectedBrand, inStockOnly, sortBy],
+    [
+      products,
+      category,
+      subCategory,
+      query,
+      selectedBrand,
+      selectedVolumeCategory,
+      inStockOnly,
+      sortBy,
+    ],
   );
 
   const resetFilters = () => {
@@ -200,6 +250,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
     setSortBy('popular');
     setInStockOnly(false);
     setSelectedBrand('all');
+    setSelectedVolumeId('all');
     setShowAllInCategory(false);
   };
 
@@ -368,6 +419,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                   (selectedBrand !== 'all' || showAllInCategory)
                 ) {
                   setSelectedBrand('all');
+                  setSelectedVolumeId('all');
                   setSubCategory('all');
                   setShowAllInCategory(false);
                   return;
@@ -375,6 +427,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                 setCategory((prev) => (prev === cat ? 'all' : cat));
                 setSubCategory('all');
                 setSelectedBrand('all');
+                setSelectedVolumeId('all');
                 setShowAllInCategory(false);
               }}
             />
@@ -418,38 +471,39 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                       : selectedCategoryBrand.subtitleEn}
                   </Text>
                 </View>
-                <Pressable
-                  onPress={() => {
-                    triggerLayoutEase();
-                    setSelectedBrand('all');
-                    setShowAllInCategory(false);
-                  }}
-                  hitSlop={HIT_SLOP}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('cat.backToBrands')}
-                  style={[
-                    styles.backBrandsPill,
-                    {
-                      backgroundColor: colors.primarySoft,
-                      borderColor: colors.primary,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="arrow-back"
-                    size={13}
-                    color={colors.primaryDark}
-                  />
-                  <Text
+                  <Pressable
+                    onPress={() => {
+                      triggerLayoutEase();
+                      setSelectedBrand('all');
+                      setSelectedVolumeId('all');
+                      setShowAllInCategory(false);
+                    }}
+                    hitSlop={HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('cat.backToBrands')}
                     style={[
-                      styles.backBrandsText,
-                      { color: colors.primaryDark },
+                      styles.backBrandsPill,
+                      {
+                        backgroundColor: colors.primarySoft,
+                        borderColor: colors.primary,
+                      },
                     ]}
                   >
-                    {t('cat.backToBrands')}
-                  </Text>
-                </Pressable>
-              </View>
+                    <Ionicons
+                      name="arrow-back"
+                      size={13}
+                      color={colors.primaryDark}
+                    />
+                    <Text
+                      style={[
+                        styles.backBrandsText,
+                        { color: colors.primaryDark },
+                      ]}
+                    >
+                      {t('cat.backToBrands')}
+                    </Text>
+                  </Pressable>
+                </View>
             ) : null}
 
             {/* Sub-filter Chips */}
@@ -464,6 +518,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                     onPress={() => {
                       triggerLayoutEase();
                       setSelectedBrand('all');
+                      setSelectedVolumeId('all');
                       setSubCategory('all');
                       setShowAllInCategory(false);
                     }}
@@ -493,6 +548,79 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                     </Text>
                   </Pressable>
                 ) : null}
+                {category === 'water' &&
+                selectedBrand !== 'all' &&
+                brandWaterVolumes.length > 0 ? (
+                  <>
+                    <Pressable
+                      onPress={() => {
+                        triggerLayoutEase();
+                        setSelectedVolumeId('all');
+                      }}
+                      style={[
+                        styles.subChip,
+                        {
+                          backgroundColor:
+                            selectedVolumeId === 'all'
+                              ? colors.primary
+                              : colors.surface,
+                          borderColor:
+                            selectedVolumeId === 'all'
+                              ? colors.primary
+                              : colors.borderStrong,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.subChipText,
+                          {
+                            color:
+                              selectedVolumeId === 'all'
+                                ? '#FFFFFF'
+                                : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {t('cat.allSizes')}
+                      </Text>
+                    </Pressable>
+                    {brandWaterVolumes.map((vol) => {
+                      const active = selectedVolumeId === vol.id;
+                      return (
+                        <Pressable
+                          key={vol.id}
+                          onPress={() => {
+                            triggerLayoutEase();
+                            setSelectedVolumeId(active ? 'all' : vol.id);
+                          }}
+                          style={[
+                            styles.subChip,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.surface,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.borderStrong,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.subChipText,
+                              {
+                                color: active ? '#FFFFFF' : colors.textSecondary,
+                              },
+                            ]}
+                          >
+                            {language === 'ar' ? vol.labelAr : vol.labelEn}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </>
+                ) : null}
                 {category !== 'all' ? (
                   <Pressable
                     onPress={() => {
@@ -500,6 +628,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                       setCategory('all');
                       setSubCategory('all');
                       setSelectedBrand('all');
+                      setSelectedVolumeId('all');
                       setShowAllInCategory(false);
                     }}
                     accessibilityRole="button"
@@ -521,42 +650,48 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                     </Text>
                   </Pressable>
                 ) : null}
-                {subCategories
-                  .filter((s) => s.id !== 'all')
-                  .map((sub) => {
-                    const active = subCategory === sub.id;
-                    return (
-                      <Pressable
-                        key={sub.id}
-                        onPress={() => {
-                          triggerLayoutEase();
-                          setSubCategory(active ? 'all' : sub.id);
-                        }}
-                        style={[
-                          styles.subChip,
-                          {
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surface,
-                            borderColor: active
-                              ? colors.primary
-                              : colors.borderStrong,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.subChipText,
-                            {
-                              color: active ? '#FFFFFF' : colors.textSecondary,
-                            },
-                          ]}
-                        >
-                          {getSubCategoryLabel(sub.id, sub.label)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                {!(
+                  category === 'water' &&
+                  selectedBrand !== 'all' &&
+                  brandWaterVolumes.length > 0
+                )
+                  ? subCategories
+                      .filter((s) => s.id !== 'all')
+                      .map((sub) => {
+                        const active = subCategory === sub.id;
+                        return (
+                          <Pressable
+                            key={sub.id}
+                            onPress={() => {
+                              triggerLayoutEase();
+                              setSubCategory(active ? 'all' : sub.id);
+                            }}
+                            style={[
+                              styles.subChip,
+                              {
+                                backgroundColor: active
+                                  ? colors.primary
+                                  : colors.surface,
+                                borderColor: active
+                                  ? colors.primary
+                                  : colors.borderStrong,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.subChipText,
+                                {
+                                  color: active ? '#FFFFFF' : colors.textSecondary,
+                                },
+                              ]}
+                            >
+                              {getSubCategoryLabel(sub.id, sub.label)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })
+                  : null}
               </ScrollView>
             ) : null}
 
@@ -657,7 +792,10 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                     return (
                       <Pressable
                         key={brand}
-                        onPress={() => setSelectedBrand(brand)}
+                        onPress={() => {
+                          setSelectedBrand(brand);
+                          setSelectedVolumeId('all');
+                        }}
                         style={[
                           styles.subChip,
                           {
@@ -726,6 +864,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
               onSelectBrand={(brand) => {
                 triggerLayoutEase();
                 setSelectedBrand(brand.id);
+                setSelectedVolumeId('all');
                 setSubCategory('all');
                 setShowAllInCategory(false);
               }}

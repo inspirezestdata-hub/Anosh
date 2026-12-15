@@ -124,6 +124,7 @@ function draftFromProduct(
 export const ProductsView: React.FC = () => {
   const {
     categories,
+    waterVolumeCategories,
     products,
     productCategoryFilter: selectedCat,
     setProductCategoryFilter: setSelectedCat,
@@ -838,8 +839,49 @@ export const ProductsView: React.FC = () => {
 
               <label className="block min-w-0 text-xs font-semibold">
                 Volume
+                {editingDraft.category === 'water' &&
+                waterVolumeCategories.length > 0 ? (
+                  <select
+                    aria-label="Choose Water Volume Category preset"
+                    value={
+                      waterVolumeCategories.some(
+                        (v) =>
+                          v.labelEn.toLowerCase() ===
+                            editingDraft.volume.trim().toLowerCase() ||
+                          v.volumeMatch.toLowerCase() ===
+                            editingDraft.volume.trim().toLowerCase(),
+                      )
+                        ? editingDraft.volume
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      setEditingDraft({
+                        ...editingDraft,
+                        volume: e.target.value,
+                      });
+                    }}
+                    className="mt-1 mb-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold dark:border-[#273552] dark:bg-[#1E2A45]"
+                  >
+                    <option value="">
+                      Quick pick size (300ml, 400ml, 1 Litre...)
+                    </option>
+                    {waterVolumeCategories
+                      .filter(
+                        (v) =>
+                          v.active &&
+                          (!v.brandId || v.brandId === editingDraft.brand),
+                      )
+                      .map((v) => (
+                        <option key={v.id} value={v.labelEn}>
+                          {v.labelEn}
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
                 <input
                   value={editingDraft.volume}
+                  placeholder="e.g. 300ml, 400ml, 1 Litre, 20L"
                   onChange={(e) =>
                     setEditingDraft({ ...editingDraft, volume: e.target.value })
                   }

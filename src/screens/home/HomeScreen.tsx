@@ -500,6 +500,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
         ) : null}
 
         {/* Section 1: Special Offers Editorial Carousel */}
+        {promoBanners.length > 0 ? (
         <RevealView delay={70} distance={14} style={styles.sectionBlock}>
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
@@ -619,6 +620,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             })}
           </ScrollView>
         </RevealView>
+        ) : null}
 
         {/* Section 2: Shop by Category */}
         <RevealView delay={130} distance={14} style={styles.sectionBlock}>
@@ -655,6 +657,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
         </RevealView>
 
         {/* Section 3: What's New & Product Launch Banners */}
+        {launchBanners.length > 0 ? (
         <RevealView delay={160} distance={14} style={styles.sectionBlock}>
           <View style={styles.sectionHeader}>
             <View style={styles.launchHeaderTitleRow}>
@@ -794,6 +797,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             })}
           </ScrollView>
         </RevealView>
+        ) : null}
 
         {/* Section 4: Discover Essentials Carousel with Icon Quick-Filters */}
         <RevealView delay={200} distance={14} style={styles.sectionBlock}>
@@ -859,20 +863,56 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
           </ScrollView>
 
           <RevealView triggerKey={activeChip} distance={10} duration={220}>
-            <FlatList
-              data={featuredProducts}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={styles.horizontalList}
-              renderItem={({ item }) => (
-                <ProductCard product={item} compact onPress={openProduct} />
-              )}
-            />
+            {products.length === 0 ? (
+              <View
+                style={[
+                  styles.emptyStoreCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.emptyStoreIcon,
+                    { backgroundColor: colors.surfaceBlueTint },
+                  ]}
+                >
+                  <Ionicons
+                    name="water-outline"
+                    size={26}
+                    color={colors.primaryDark}
+                  />
+                </View>
+                <Text
+                  style={[styles.emptyStoreTitle, { color: colors.textPrimary }]}
+                >
+                  {t('home.emptyStoreTitle')}
+                </Text>
+                <Text
+                  style={[styles.emptyStoreSub, { color: colors.textSecondary }]}
+                >
+                  {t('home.emptyStoreSub')}
+                </Text>
+              </View>
+            ) : (
+              <FlatList
+                data={featuredProducts}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.horizontalList}
+                renderItem={({ item }) => (
+                  <ProductCard product={item} compact onPress={openProduct} />
+                )}
+              />
+            )}
           </RevealView>
         </RevealView>
 
         {/* Section 4: Top Customer Favorites */}
+        {popularPicks.length > 0 ? (
         <RevealView delay={240} distance={14} style={styles.sectionBlock}>
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
@@ -911,6 +951,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             />
           </View>
         </RevealView>
+        ) : null}
       </ScrollView>
       </FocusReveal>
     </SafeScreen>
@@ -1283,5 +1324,31 @@ const styles = StyleSheet.create({
   browseCtaWrap: {
     paddingHorizontal: 20,
     marginTop: 14,
+  },
+  emptyStoreCard: {
+    marginHorizontal: 20,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyStoreIcon: {
+    width: 50,
+    height: 50,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyStoreTitle: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 16,
+    textAlign: 'center',
+  },
+  emptyStoreSub: {
+    fontFamily: FONTS.body,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
   },
 });

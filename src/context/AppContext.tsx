@@ -47,6 +47,7 @@ import {
   firestoreDb,
 } from '../config/firebase';
 import {
+  DEFAULT_WATER_VOLUME_CATEGORIES,
   DEMO_ADDRESSES,
   DEMO_USER,
   INITIAL_PRODUCTS,
@@ -66,6 +67,7 @@ import {
   PromoBanner,
   StoreCategoryMeta,
   User,
+  WaterVolumeCategory,
 } from '../types';
 import {
   presentLocalOrderNotification,
@@ -77,11 +79,13 @@ import {
   CartTotals,
   findVariation,
   normalizeOrderStatus,
+  normalizeVolumeToken,
   validateMinimumOrder,
 } from '../utils/orderLogic';
 import { omitUndefined } from '../utils/validation';
 
 const RECENT_SEARCHES_KEY = '@anosh/recent_searches_v1';
+const MOCK_REMOVED_CACHE_KEY = '@anosh/store_mock_removed_v1';
 
 const DEFAULT_CATEGORIES: StoreCategoryMeta[] = CATEGORY_CARDS.map((c, idx) => ({
   id: c.id,
@@ -110,6 +114,7 @@ interface AppContextValue {
   isHydrated: boolean;
   currentUser: User | null;
   categories: StoreCategoryMeta[];
+  waterVolumeCategories: WaterVolumeCategory[];
   products: Product[];
   promoBanners: PromoBanner[];
   launchBanners: PromoBanner[];
@@ -254,6 +259,35 @@ function sanitizeCategoryMeta(raw: Record<string, unknown>, id: string): StoreCa
   };
 }
 
+function sanitizeWaterVolumeList(rawItems: unknown[]): WaterVolumeCategory[] {
+  const list: WaterVolumeCategory[] = [];
+  rawItems.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const raw = entry as Record<string, unknown>;
+    const labelEn = String(raw.labelEn ?? '').trim();
+    const labelAr = String(raw.labelAr ?? labelEn).trim();
+    if (!labelEn) return;
+    const id = String(raw.id ?? `vol-${idx + 1}`);
+    const volumeMatch = normalizeVolumeToken(
+      String(raw.volumeMatch ?? labelEn),
+    );
+    const brandId =
+      typeof raw.brandId === 'string' && raw.brandId.trim()
+        ? raw.brandId.trim()
+        : undefined;
+    list.push({
+      id,
+      labelEn,
+      labelAr: labelAr || labelEn,
+      volumeMatch: volumeMatch || normalizeVolumeToken(labelEn),
+      brandId,
+      active: raw.active !== false,
+      sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : idx + 1,
+    });
+  });
+  return list.sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
 function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Order {
   const timeline = Array.isArray(raw.timeline)
     ? raw.timeline.map((ev) => {
@@ -288,7 +322,7 @@ function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Orde
     total: Number(raw.total ?? 0),
     status: normalizeOrderStatus(String(raw.status ?? 'pending')),
     estimatedDelivery: String(raw.estimatedDelivery ?? 'Within 12 hours'),
-    courierName: String(raw.courierName ?? 'Marcus Vance'),
+    courierName: String(raw.courierName ?? 'Anosh Dispatch'),
     courierPhone: String(raw.courierPhone ?? '+973 3925 5091'),
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
     timeline,
@@ -309,14 +343,19 @@ function buildFallbackUserFromAuth(fbUser: FirebaseAuthUser): User {
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [isHydrated, setIsHydrated] = useState(false);
+  const [authHydrated, setAuthHydrated] = useState(false);
+  const [catalogHydrated, setCatalogHydrated] = useState(false);
+  const isHydrated = authHydrated && catalogHydrated;
   const [fbUser, setFbUser] = useState<FirebaseAuthUser | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   const [categories, setCategories] = useState<StoreCategoryMeta[]>(DEFAULT_CATEGORIES);
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [promoBanners, setPromoBanners] = useState<PromoBanner[]>(PROMO_BANNERS);
-  const [launchBanners, setLaunchBanners] = useState<PromoBanner[]>(LAUNCH_BANNERS);
+  const [waterVolumeCategories, setWaterVolumeCategories] = useState<
+    WaterVolumeCategory[]
+  >(() => [...DEFAULT_WATER_VOLUME_CATEGORIES]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [promoBanners, setPromoBanners] = useState<PromoBanner[]>([]);
+  const [launchBanners, setLaunchBanners] = useState<PromoBanner[]>([]);
 
   const [addresses, setAddresses] = useState<DeliveryAddress[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -335,6 +374,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     expoToken: null,
   });
   const recentPlacedOrderIdRef = useRef<string | null>(null);
+  const storeMockRemovedRef = useRef<boolean>(false);
+  const productsSnapLoadedRef = useRef<boolean>(false);
+  const latestProductsSnapRef = useRef<Product[]>([]);
+  const bannersSnapLoadedRef = useRef<boolean>(false);
+  const latestPromoBannersRef = useRef<PromoBanner[]>([]);
+  const latestLaunchBannersRef = useRef<PromoBanner[]>([]);
 
   // Load persisted recent searches from AsyncStorage
   useEffect(() => {
@@ -375,8 +420,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const dismissToast = useCallback(() => setToast(null), []);
 
-  // Subscribe to public Firestore collections (categories, products, banners)
+  // Subscribe to public Firestore collections (categories, products, banners, store settings)
   useEffect(() => {
+    let settingsLoaded = false;
+    let productsLoaded = false;
+    let bannersLoaded = false;
+    let unsubscribed = false;
+
+    const finalizeInitialCatalog = () => {
+      if (unsubscribed) return;
+      if (settingsLoaded && productsLoaded && bannersLoaded) {
+        if (storeMockRemovedRef.current) {
+          setProducts(latestProductsSnapRef.current);
+          setPromoBanners(latestPromoBannersRef.current);
+          setLaunchBanners(latestLaunchBannersRef.current);
+        } else {
+          setProducts(
+            latestProductsSnapRef.current.length > 0
+              ? latestProductsSnapRef.current
+              : INITIAL_PRODUCTS,
+          );
+          setPromoBanners(
+            latestPromoBannersRef.current.length > 0
+              ? latestPromoBannersRef.current
+              : PROMO_BANNERS,
+          );
+          setLaunchBanners(
+            latestLaunchBannersRef.current.length > 0
+              ? latestLaunchBannersRef.current
+              : LAUNCH_BANNERS,
+          );
+        }
+        setCatalogHydrated(true);
+      }
+    };
+
+    // Offline safety fallback so startup never hangs indefinitely without network
+    const hydrationTimer = setTimeout(() => {
+      if (!unsubscribed) {
+        setCatalogHydrated(true);
+      }
+    }, 4000);
+
+    AsyncStorage.getItem(MOCK_REMOVED_CACHE_KEY)
+      .then((val) => {
+        if (val === 'true') {
+          storeMockRemovedRef.current = true;
+        }
+      })
+      .catch(() => {});
+
+    const unsubSettings = onSnapshot(
+      doc(firestoreDb, 'settings', 'store'),
+      (snap) => {
+        const removed = snap.exists() && snap.data()?.mockDataRemoved === true;
+        settingsLoaded = true;
+        storeMockRemovedRef.current = removed;
+        AsyncStorage.setItem(
+          MOCK_REMOVED_CACHE_KEY,
+          removed ? 'true' : 'false',
+        ).catch(() => {});
+
+        if (productsLoaded && bannersLoaded) {
+          finalizeInitialCatalog();
+        } else if (removed) {
+          if (productsSnapLoadedRef.current) {
+            setProducts(latestProductsSnapRef.current);
+          }
+          if (bannersSnapLoadedRef.current) {
+            setPromoBanners(latestPromoBannersRef.current);
+            setLaunchBanners(latestLaunchBannersRef.current);
+          }
+        }
+      },
+      () => {
+        settingsLoaded = true;
+        finalizeInitialCatalog();
+      },
+    );
+
+    const unsubWaterVolumes = onSnapshot(
+      doc(firestoreDb, 'settings', 'waterVolumes'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const rawItems = snap.data()?.items;
+        if (!Array.isArray(rawItems)) return;
+        setWaterVolumeCategories(sanitizeWaterVolumeList(rawItems));
+      },
+      () => {},
+    );
+
     const unsubCategories = onSnapshot(
       fsQuery(collection(firestoreDb, 'categories'), orderBy('sortOrder', 'asc')),
       (snap) => {
@@ -392,32 +525,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsubProducts = onSnapshot(
       collection(firestoreDb, 'products'),
       (snap) => {
-        if (snap.empty) return;
         const list = snap.docs.map((d) => ({
           ...(d.data() as Product),
           id: d.id,
         }));
-        if (list.length > 0) setProducts(list);
+        productsLoaded = true;
+        productsSnapLoadedRef.current = true;
+        latestProductsSnapRef.current = list;
+        if (!settingsLoaded) {
+          if (list.length > 0 || storeMockRemovedRef.current) {
+            setProducts(list);
+          }
+          finalizeInitialCatalog();
+          return;
+        }
+        finalizeInitialCatalog();
       },
-      () => {},
+      () => {
+        productsLoaded = true;
+        finalizeInitialCatalog();
+      },
     );
 
     const unsubBanners = onSnapshot(
       collection(firestoreDb, 'banners'),
       (snap) => {
-        if (snap.empty) return;
         const all = snap.docs
           .map((d) => ({ ...(d.data() as PromoBanner), id: d.id }))
           .filter((b) => b.active !== false);
         const promos = all.filter((b) => b.kind !== 'launch');
         const launches = all.filter((b) => b.kind === 'launch');
-        if (promos.length > 0) setPromoBanners(promos);
-        if (launches.length > 0) setLaunchBanners(launches);
+        bannersLoaded = true;
+        bannersSnapLoadedRef.current = true;
+        latestPromoBannersRef.current = promos;
+        latestLaunchBannersRef.current = launches;
+        if (!settingsLoaded) {
+          if (promos.length > 0 || storeMockRemovedRef.current) {
+            setPromoBanners(promos);
+          }
+          if (launches.length > 0 || storeMockRemovedRef.current) {
+            setLaunchBanners(launches);
+          }
+          finalizeInitialCatalog();
+          return;
+        }
+        finalizeInitialCatalog();
       },
-      () => {},
+      () => {
+        bannersLoaded = true;
+        finalizeInitialCatalog();
+      },
     );
 
     return () => {
+      unsubscribed = true;
+      clearTimeout(hydrationTimer);
+      unsubSettings();
+      unsubWaterVolumes();
       unsubCategories();
       unsubProducts();
       unsubBanners();
@@ -435,12 +599,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setWishlist([]);
         setOrders([]);
         setNotifications([]);
-        setIsHydrated(true);
+        setAuthHydrated(true);
       } else {
         setCurrentUser((prev) =>
           prev?.id === user.uid ? prev : buildFallbackUserFromAuth(user),
         );
-        setIsHydrated(true);
+        setAuthHydrated(true);
       }
     });
     return unsubAuth;
@@ -674,7 +838,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const refreshData = useCallback(async () => {
     try {
       const uid = fbUser?.uid ?? firebaseAuth.currentUser?.uid;
-      const [catSnap, prodSnap, banSnap, addrSnap] = await Promise.all([
+      const [settingsSnap, waterVolSnap, catSnap, prodSnap, banSnap, addrSnap] = await Promise.all([
+        getDoc(doc(firestoreDb, 'settings', 'store')).catch(() => null),
+        getDoc(doc(firestoreDb, 'settings', 'waterVolumes')).catch(() => null),
         getDocs(fsQuery(collection(firestoreDb, 'categories'), orderBy('sortOrder', 'asc'))),
         getDocs(collection(firestoreDb, 'products')),
         getDocs(collection(firestoreDb, 'banners')),
@@ -682,25 +848,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           ? getDocs(collection(firestoreDb, 'users', uid, 'addresses'))
           : Promise.resolve(null),
       ]);
+      if (waterVolSnap?.exists() && Array.isArray(waterVolSnap.data()?.items)) {
+        setWaterVolumeCategories(
+          sanitizeWaterVolumeList(waterVolSnap.data()!.items as unknown[]),
+        );
+      }
+      const mockRemoved = Boolean(
+        settingsSnap?.exists() && settingsSnap.data()?.mockDataRemoved === true,
+      );
+      storeMockRemovedRef.current = mockRemoved;
       if (!catSnap.empty) {
         const list = catSnap.docs
           .map((d) => sanitizeCategoryMeta(d.data() as Record<string, unknown>, d.id))
           .filter((c) => c.active);
         if (list.length > 0) setCategories(list);
       }
-      if (!prodSnap.empty) {
+      if (!prodSnap.empty || mockRemoved) {
         setProducts(
           prodSnap.docs.map((d) => ({ ...(d.data() as Product), id: d.id })),
         );
       }
-      if (!banSnap.empty) {
+      if (!banSnap.empty || mockRemoved) {
         const all = banSnap.docs
           .map((d) => ({ ...(d.data() as PromoBanner), id: d.id }))
           .filter((b) => b.active !== false);
         const promos = all.filter((b) => b.kind !== 'launch');
         const launches = all.filter((b) => b.kind === 'launch');
-        if (promos.length > 0) setPromoBanners(promos);
-        if (launches.length > 0) setLaunchBanners(launches);
+        if (promos.length > 0 || mockRemoved) setPromoBanners(promos);
+        if (launches.length > 0 || mockRemoved) setLaunchBanners(launches);
       }
       if (addrSnap && uid) {
         setAddresses(
@@ -1612,6 +1787,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     isHydrated,
     currentUser,
     categories,
+    waterVolumeCategories,
     products,
     promoBanners,
     launchBanners,

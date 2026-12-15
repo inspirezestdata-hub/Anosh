@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   PackagePlus,
   ShoppingBag,
+  Trash2,
   TrendingUp,
   Truck,
   Wallet,
@@ -32,6 +33,8 @@ export const DashboardView: React.FC = () => {
     restockVariation,
     advanceOrderStatus,
     setSection,
+    mockDataSummary,
+    setRemoveMockModalOpen,
   } = useAdmin();
 
   const totalSkus = products.reduce((sum, p) => sum + p.variations.length, 0);
@@ -95,6 +98,29 @@ export const DashboardView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {mockDataSummary.hasAnyMockData ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FCA5A5] bg-[#FFF1F2] px-4 py-3 text-xs dark:border-[#7F1D2C] dark:bg-[#3B121D]">
+          <div className="min-w-0 flex-1 text-[#991B1B] dark:text-[#FECACA]">
+            <span className="font-extrabold">
+              {language === 'ar' ? 'البيانات التجريبية نشطة:' : 'Demo / Mock Data Active:'}
+            </span>{' '}
+            <span>
+              {mockDataSummary.mockOrderCount} mock orders,{' '}
+              {mockDataSummary.mockProductCount} sample products,{' '}
+              {mockDataSummary.mockBannerCount} sample banners &amp; chart baseline.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRemoveMockModalOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#7D1420]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>{t('removeMockData')}</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* 4 KPI Metric Cards */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
@@ -251,10 +277,13 @@ export const DashboardView: React.FC = () => {
 
           <div className="space-y-3">
             {categoryStats.map((cat) => {
-              const pct = Math.max(
-                8,
-                Math.round((cat.revenueBhd / maxCategoryRevenue) * 100),
-              );
+              const pct =
+                cat.revenueBhd > 0
+                  ? Math.max(
+                      8,
+                      Math.round((cat.revenueBhd / maxCategoryRevenue) * 100),
+                    )
+                  : 0;
               const isBlue =
                 cat.category === 'sparkling_water' ||
                 cat.category === 'still_water' ||
@@ -400,9 +429,6 @@ export const DashboardView: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2 dark:border-[#273552]">
                     <div>
-                      <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                        {order.courierName}
-                      </span>
                       <p className="tabular-nums text-sm font-extrabold text-[#9E1B2A] dark:text-[#FF8FA3]">
                         {formatBhd(order.total)}
                       </p>
@@ -460,9 +486,6 @@ export const DashboardView: React.FC = () => {
                     <tr key={order.id} className="group">
                       <td className="py-3 pr-3 font-bold text-[#0F172A] dark:text-white">
                         <span className="tabular-nums">{order.orderNumber}</span>
-                        <p className="text-[11px] font-normal text-[#64748B] dark:text-[#94A3B8]">
-                          {order.courierName}
-                        </p>
                       </td>
                       <td className="py-3 pr-3">
                         <p className="font-semibold text-[#0F172A] dark:text-white">

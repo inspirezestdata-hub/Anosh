@@ -4,6 +4,7 @@ import {
   ProductCategory,
   PromoBanner,
   User,
+  WaterVolumeCategory,
 } from '../types';
 import { hashPasswordSync } from '../utils/validation';
 
@@ -145,6 +146,19 @@ export const WATER_SUBCATEGORIES = [
   { id: 'dispenser_jars', label: '20L & 5L Jars', icon: 'cube-outline' as const },
   { id: 'bulk_packs', label: 'Event & Home Packs', icon: 'albums-outline' as const },
 ] as const;
+
+export const DEFAULT_WATER_VOLUME_CATEGORIES: readonly WaterVolumeCategory[] = [
+  { id: 'vol-200ml', labelEn: '200ml', labelAr: '٢٠٠ مل', volumeMatch: '200ml', active: true, sortOrder: 1 },
+  { id: 'vol-300ml', labelEn: '300ml', labelAr: '٣٠٠ مل', volumeMatch: '300ml', active: true, sortOrder: 2 },
+  { id: 'vol-330ml', labelEn: '330ml', labelAr: '٣٣٠ مل', volumeMatch: '330ml', active: true, sortOrder: 3 },
+  { id: 'vol-400ml', labelEn: '400ml', labelAr: '٤٠٠ مل', volumeMatch: '400ml', active: true, sortOrder: 4 },
+  { id: 'vol-500ml', labelEn: '500ml', labelAr: '٥٠٠ مل', volumeMatch: '500ml', active: true, sortOrder: 5 },
+  { id: 'vol-1l', labelEn: '1 Litre', labelAr: '١ لتر', volumeMatch: '1l', active: true, sortOrder: 6 },
+  { id: 'vol-1_5l', labelEn: '1.5 Litre', labelAr: '١.٥ لتر', volumeMatch: '1.5l', active: true, sortOrder: 7 },
+  { id: 'vol-5l', labelEn: '5 Litre', labelAr: '٥ لتر', volumeMatch: '5l', active: true, sortOrder: 8 },
+  { id: 'vol-18_9l', labelEn: '18.9L / 5 Gal', labelAr: '١٨.٩ لتر', volumeMatch: '18.9l', active: true, sortOrder: 9 },
+  { id: 'vol-20l', labelEn: '20 Litre', labelAr: '٢٠ لتر', volumeMatch: '20l', active: true, sortOrder: 10 },
+];
 
 export const SPARKLING_WATER_SUBCATEGORIES = [
   { id: 'all', label: 'All Sparkling', icon: 'sparkles-outline' as const },

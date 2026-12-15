@@ -37,10 +37,12 @@ import {
 } from '../config/firebase';
 import {
   CATEGORIES_META,
+  DEFAULT_WATER_VOLUME_CATEGORIES,
   INITIAL_BANNERS,
   INITIAL_CUSTOMERS,
   INITIAL_ORDERS,
   INITIAL_PRODUCTS,
+  normalizeVolumeToken,
   REVENUE_TREND_SEED,
 } from '../data/seed';
 import { ADMIN_STRINGS, AdminStringKey } from '../i18n/strings';
@@ -60,6 +62,7 @@ import {
   ProductVariation,
   RecoveryRequestStatus,
   RevenueDayPoint,
+  WaterVolumeCategory,
 } from '../types';
 
 const PREFS_STORAGE_KEY = '@anosh/admin_prefs_v1';
@@ -89,6 +92,27 @@ export interface AdminToast {
   tone: 'crimson' | 'blue';
 }
 
+export interface RemoveMockDataOptions {
+  removeMockOrders: boolean;
+  removeAllOrders?: boolean;
+  removeMockProducts: boolean;
+  removeAllProducts?: boolean;
+  removeMockBanners: boolean;
+  removeAllBanners?: boolean;
+  removeAllRecoveryRequests?: boolean;
+}
+
+export interface MockDataSummary {
+  mockOrderCount: number;
+  mockProductCount: number;
+  mockBannerCount: number;
+  totalOrderCount: number;
+  totalProductCount: number;
+  totalBannerCount: number;
+  hasBaselineAnalytics: boolean;
+  hasAnyMockData: boolean;
+}
+
 interface AdminContextValue {
   // Auth
   adminUser: AdminUserState | null;
@@ -116,6 +140,7 @@ interface AdminContextValue {
 
   // Store Data
   categories: CategoryMeta[];
+  waterVolumeCategories: WaterVolumeCategory[];
   products: Product[];
   orders: Order[];
   banners: AdminBanner[];
@@ -152,6 +177,10 @@ interface AdminContextValue {
   moveCategoryOrder: (categoryId: string, direction: 'up' | 'down') => void;
   toggleCategoryActive: (categoryId: string) => void;
   deleteCategory: (categoryId: string) => void;
+  upsertWaterVolumeCategory: (vol: WaterVolumeCategory) => void;
+  moveWaterVolumeOrder: (id: string, direction: 'up' | 'down') => void;
+  toggleWaterVolumeActive: (id: string) => void;
+  deleteWaterVolumeCategory: (id: string) => void;
   upsertProduct: (product: Product) => void;
   deleteProduct: (productId: string) => void;
   upsertBanner: (banner: AdminBanner) => void;
@@ -163,7 +192,20 @@ interface AdminContextValue {
     file: File,
   ) => Promise<string>;
   exportSnapshot: () => void;
-  resetDemoData: () => void;
+  resetDemoData: () => Promise<boolean>;
+  resetDataModalOpen: boolean;
+  setResetDataModalOpen: (open: boolean) => void;
+  mockDataRemoved: boolean;
+  mockDataSummary: MockDataSummary;
+  removeMockModalOpen: boolean;
+  setRemoveMockModalOpen: (open: boolean) => void;
+  removeMockData: (options?: RemoveMockDataOptions) => Promise<{
+    ok: boolean;
+    ordersDeleted: number;
+    productsDeleted: number;
+    bannersDeleted: number;
+    error?: string;
+  }>;
   recoverCustomerAccount: (input: {
     targetUid: string;
     newEmail?: string;
@@ -338,6 +380,67 @@ const BASELINE_CATEGORY_REVENUE: Record<string, number> = {
   offers: 3890,
 };
 
+const MOCK_ORDER_IDS = new Set(INITIAL_ORDERS.map((o) => o.id));
+const MOCK_PRODUCT_IDS = new Set(INITIAL_PRODUCTS.map((p) => p.id));
+const MOCK_BANNER_IDS = new Set(INITIAL_BANNERS.map((b) => b.id));
+
+function buildLiveRevenueSeries(ordersList: Order[]): RevenueDayPoint[] {
+  const days: RevenueDayPoint[] = [];
+  const monthNames = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const bucketMap = new Map<string, { revenue: number; count: number }>();
+
+  for (const o of ordersList) {
+    const dt = new Date(o.createdAt);
+    if (Number.isNaN(dt.getTime())) continue;
+    const key = dt.toISOString().slice(0, 10);
+    const prev = bucketMap.get(key) ?? { revenue: 0, count: 0 };
+    bucketMap.set(key, {
+      revenue: prev.revenue + (Number(o.total) || 0),
+      count: prev.count + 1,
+    });
+  }
+
+  const now = new Date();
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const label = `${monthNames[d.getMonth()]} ${d.getDate()}`;
+    const shortLabel = String(d.getDate()).padStart(2, '0');
+    const bucket = bucketMap.get(key);
+    days.push({
+      dateLabel: label,
+      shortLabel,
+      revenueBhd: Number((bucket?.revenue ?? 0).toFixed(2)),
+      ordersCount: bucket?.count ?? 0,
+    });
+  }
+  return days;
+}
+
+const MOCK_REMOVED_PREF_KEY = 'anosh_admin_mock_removed_v1';
+
+function loadSavedMockRemoved(): boolean {
+  try {
+    return window.localStorage.getItem(MOCK_REMOVED_PREF_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function loadSavedPrefs(): { language: AdminLanguage; theme: AdminThemeMode } {
   try {
     const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
@@ -369,11 +472,19 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     'all' | ProductCategory
   >('all');
   const [categories, setCategories] = useState<CategoryMeta[]>(CATEGORIES_META);
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [waterVolumeCategories, setWaterVolumeCategories] = useState<
+    WaterVolumeCategory[]
+  >(DEFAULT_WATER_VOLUME_CATEGORIES);
+  const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [banners, setBanners] = useState<AdminBanner[]>(INITIAL_BANNERS);
-  const [customers, setCustomers] = useState<CustomerRecord[]>(INITIAL_CUSTOMERS);
+  const [banners, setBanners] = useState<AdminBanner[]>([]);
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [recoveryRequests, setRecoveryRequests] = useState<AccountRecoveryRequest[]>([]);
+  const [mockDataRemoved, setMockDataRemoved] = useState<boolean>(() =>
+    loadSavedMockRemoved(),
+  );
+  const [resetDataModalOpen, setResetDataModalOpen] = useState(false);
+  const [removeMockModalOpen, setRemoveMockModalOpen] = useState(false);
   const [language, setLanguage] = useState<AdminLanguage>(initialPrefs.language);
   const [theme, setTheme] = useState<AdminThemeMode>(initialPrefs.theme);
   const [toast, setToast] = useState<AdminToast | null>(null);
@@ -389,6 +500,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
   const recoveryInitRef = useRef(false);
   const seenRecoveryIdsRef = useRef<Set<string>>(new Set());
+  const mockDataRemovedRef = useRef(loadSavedMockRemoved());
+  const productsLoadedRef = useRef(false);
+  const latestProductsRef = useRef<Product[]>([]);
+  const bannersLoadedRef = useRef(false);
+  const latestBannersRef = useRef<AdminBanner[]>([]);
+  const usersLoadedRef = useRef(false);
+  const latestCustomersRef = useRef<CustomerRecord[]>([]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -425,15 +543,37 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       await ensureOwnerAdminToken(adminAuth.currentUser);
     }
 
-    const [prodSnap, catSnap] = await Promise.all([
+    const [prodSnap, catSnap, settingsSnap, waterVolSnap] = await Promise.all([
       getDocs(collection(adminDb, 'products')),
       getDocs(collection(adminDb, 'categories')),
+      getDoc(doc(adminDb, 'settings', 'store')).catch(() => null),
+      getDoc(doc(adminDb, 'settings', 'waterVolumes')).catch(() => null),
     ]);
+
+    const storeMeta = settingsSnap?.exists()
+      ? (settingsSnap.data() as Record<string, unknown>)
+      : null;
+
+    if (!waterVolSnap?.exists()) {
+      await setDoc(
+        doc(adminDb, 'settings', 'waterVolumes'),
+        {
+          items: cleanFirestoreData(DEFAULT_WATER_VOLUME_CATEGORIES),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      ).catch(() => {});
+    }
+
+    if (!force && (storeMeta?.mockDataRemoved === true || storeMeta?.initialized === true)) {
+      return;
+    }
 
     if (!force && !prodSnap.empty && !catSnap.empty) {
       return;
     }
 
+    const iso = new Date().toISOString();
     const ops: BatchWriteOp[] = [
       ...CATEGORIES_META.map((cat) => ({
         ref: doc(adminDb, 'categories', cat.id),
@@ -445,7 +585,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
           ...p,
           highlights: [p.tagline],
           defaultVariationId: p.variations[0]?.id ?? '',
-          updatedAt: new Date().toISOString(),
+          updatedAt: iso,
         }) as unknown as Record<string, unknown>,
       })),
       ...INITIAL_BANNERS.map((b, idx) => ({
@@ -456,6 +596,14 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
           sortOrder: idx + 1,
         }) as unknown as Record<string, unknown>,
       })),
+      {
+        ref: doc(adminDb, 'settings', 'store'),
+        data: {
+          mockDataRemoved: false,
+          initialized: true,
+          updatedAt: iso,
+        },
+      },
     ];
 
     const ordersSnap = await getDocs(collection(adminDb, 'orders'));
@@ -472,6 +620,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     await commitMergeBatches(ops);
+    mockDataRemovedRef.current = false;
+    setMockDataRemoved(false);
+    try {
+      window.localStorage.setItem(MOCK_REMOVED_PREF_KEY, 'false');
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   // Auth listener with custom-claim + owner-bootstrap verification
@@ -528,6 +683,84 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!adminUser) return;
 
+    const unsubStoreSettings = onSnapshot(
+      doc(adminDb, 'settings', 'store'),
+      (snap) => {
+        const removed = snap.exists() && snap.data()?.mockDataRemoved === true;
+        mockDataRemovedRef.current = removed;
+        setMockDataRemoved(removed);
+        try {
+          window.localStorage.setItem(
+            MOCK_REMOVED_PREF_KEY,
+            removed ? 'true' : 'false',
+          );
+        } catch {
+          // Ignore storage errors
+        }
+        if (removed) {
+          if (productsLoadedRef.current) {
+            setProducts(latestProductsRef.current);
+          } else {
+            setProducts((prev) => prev.filter((p) => !MOCK_PRODUCT_IDS.has(p.id)));
+          }
+          if (bannersLoadedRef.current) {
+            setBanners(latestBannersRef.current);
+          } else {
+            setBanners((prev) => prev.filter((b) => !MOCK_BANNER_IDS.has(b.id)));
+          }
+          if (usersLoadedRef.current) {
+            setCustomers(latestCustomersRef.current);
+          } else {
+            setCustomers([]);
+          }
+        } else {
+          if (productsLoadedRef.current && latestProductsRef.current.length === 0) {
+            setProducts(INITIAL_PRODUCTS);
+          }
+          if (bannersLoadedRef.current && latestBannersRef.current.length === 0) {
+            setBanners(INITIAL_BANNERS);
+          }
+          if (usersLoadedRef.current && latestCustomersRef.current.length === 0) {
+            setCustomers(INITIAL_CUSTOMERS);
+          }
+        }
+      },
+      () => {},
+    );
+
+    const unsubWaterVolumes = onSnapshot(
+      doc(adminDb, 'settings', 'waterVolumes'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const rawItems = snap.data()?.items;
+        if (!Array.isArray(rawItems)) return;
+        const parsed: WaterVolumeCategory[] = rawItems
+          .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+          .map((raw, idx) => {
+            const labelEn = String(raw.labelEn ?? '').trim();
+            const labelAr = String(raw.labelAr ?? labelEn).trim();
+            return {
+              id: String(raw.id ?? `vol-${idx + 1}`),
+              labelEn,
+              labelAr: labelAr || labelEn,
+              volumeMatch:
+                normalizeVolumeToken(String(raw.volumeMatch ?? labelEn)) ||
+                normalizeVolumeToken(labelEn),
+              brandId:
+                typeof raw.brandId === 'string' && raw.brandId.trim()
+                  ? raw.brandId.trim()
+                  : undefined,
+              active: raw.active !== false,
+              sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : idx + 1,
+            };
+          })
+          .filter((v) => v.labelEn.length > 0)
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        setWaterVolumeCategories(parsed);
+      },
+      () => {},
+    );
+
     const unsubCategories = onSnapshot(
       query(collection(adminDb, 'categories'), orderBy('sortOrder', 'asc')),
       (snap) => {
@@ -544,10 +777,14 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsubProducts = onSnapshot(
       collection(adminDb, 'products'),
       (snap) => {
-        if (snap.empty) return;
-        setProducts(
-          snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id })),
-        );
+        const mapped = snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id }));
+        productsLoadedRef.current = true;
+        latestProductsRef.current = mapped;
+        if (snap.empty && !mockDataRemovedRef.current) {
+          setProducts(INITIAL_PRODUCTS);
+          return;
+        }
+        setProducts(mapped);
       },
       () => {},
     );
@@ -579,7 +816,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
             deliverySpeed:
               raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
             status: normalizeOrderStatus(String(raw.status ?? 'pending')),
-            courierName: String(raw.courierName ?? 'Marcus Vance'),
+            courierName: String(raw.courierName ?? 'Anosh Dispatch'),
             createdAt: String(raw.createdAt ?? new Date().toISOString()),
             deliveryWindow: String(
               raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
@@ -612,32 +849,36 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsubBanners = onSnapshot(
       collection(adminDb, 'banners'),
       (snap) => {
-        if (snap.empty) return;
-        setBanners(
-          snap.docs.map((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const group =
-              raw.group === 'curated_offer' || raw.group === 'whats_new'
-                ? raw.group
-                : raw.kind === 'launch'
-                  ? 'whats_new'
-                  : 'curated_offer';
-            return {
-              id: d.id,
-              group,
-              title: String(raw.title ?? ''),
-              subtitle: String(raw.subtitle ?? ''),
-              badge: String(raw.badge ?? ''),
-              ctaLabel: String(raw.ctaLabel ?? 'Explore'),
-              targetCategory: (raw.targetCategory as ProductCategory | 'all') ?? 'all',
-              tone: raw.tone === 'blue' ? 'blue' : 'red',
-              imageKey: String(raw.imageKey ?? 'banner-water-deal'),
-              imageUrl:
-                typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
-              active: raw.active !== false,
-            };
-          }),
-        );
+        const mapped: AdminBanner[] = snap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const group =
+            raw.group === 'curated_offer' || raw.group === 'whats_new'
+              ? raw.group
+              : raw.kind === 'launch'
+                ? 'whats_new'
+                : 'curated_offer';
+          return {
+            id: d.id,
+            group,
+            title: String(raw.title ?? ''),
+            subtitle: String(raw.subtitle ?? ''),
+            badge: String(raw.badge ?? ''),
+            ctaLabel: String(raw.ctaLabel ?? 'Explore'),
+            targetCategory: (raw.targetCategory as ProductCategory | 'all') ?? 'all',
+            tone: raw.tone === 'blue' ? 'blue' : 'red',
+            imageKey: String(raw.imageKey ?? 'banner-water-deal'),
+            imageUrl:
+              typeof raw.imageUrl === 'string' ? raw.imageUrl : undefined,
+            active: raw.active !== false,
+          };
+        });
+        bannersLoadedRef.current = true;
+        latestBannersRef.current = mapped;
+        if (snap.empty && !mockDataRemovedRef.current) {
+          setBanners(INITIAL_BANNERS);
+          return;
+        }
+        setBanners(mapped);
       },
       () => {},
     );
@@ -646,7 +887,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       collection(adminDb, 'users'),
       (snap) => {
         const remoteCustomers: CustomerRecord[] = snap.docs
-          .filter((d) => d.data().role !== 'admin')
+          .filter(
+            (d) =>
+              d.data().role !== 'admin' &&
+              !d.id.startsWith('cust-') &&
+              !d.id.startsWith('demo-'),
+          )
           .map((d) => {
             const raw = d.data() as Record<string, unknown>;
             const fcmCount = Array.isArray(raw.fcmTokens) ? raw.fcmTokens.length : 0;
@@ -667,8 +913,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
               pushTokensCount: fcmCount + expoCount,
             };
           });
+        usersLoadedRef.current = true;
+        latestCustomersRef.current = remoteCustomers;
         setCustomers(
-          remoteCustomers.length > 0 ? remoteCustomers : INITIAL_CUSTOMERS,
+          remoteCustomers.length > 0 || mockDataRemovedRef.current
+            ? remoteCustomers
+            : INITIAL_CUSTOMERS,
         );
       },
       () => {},
@@ -759,6 +1009,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     return () => {
+      unsubStoreSettings();
+      unsubWaterVolumes();
       unsubCategories();
       unsubProducts();
       unsubOrders();
@@ -1006,6 +1258,88 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [products, pushToast, reportMutationError],
   );
 
+  const persistWaterVolumes = useCallback(
+    (nextList: WaterVolumeCategory[], toastText: string, tone: 'crimson' | 'blue' = 'blue') => {
+      const normalized = [...nextList]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
+      setWaterVolumeCategories(normalized);
+      setDoc(
+        doc(adminDb, 'settings', 'waterVolumes'),
+        {
+          items: cleanFirestoreData(normalized),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      )
+        .then(() => pushToast(toastText, tone))
+        .catch((err) =>
+          reportMutationError(err, 'Failed to save water volume categories'),
+        );
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const upsertWaterVolumeCategory = useCallback(
+    (vol: WaterVolumeCategory) => {
+      const cleanLabel = vol.labelEn.trim();
+      if (!cleanLabel) return;
+      const item: WaterVolumeCategory = {
+        ...vol,
+        labelEn: cleanLabel,
+        labelAr: vol.labelAr.trim() || cleanLabel,
+        volumeMatch:
+          normalizeVolumeToken(vol.volumeMatch || cleanLabel) ||
+          normalizeVolumeToken(cleanLabel),
+        brandId: vol.brandId?.trim() || undefined,
+      };
+      const exists = waterVolumeCategories.some((v) => v.id === item.id);
+      const next = exists
+        ? waterVolumeCategories.map((v) => (v.id === item.id ? item : v))
+        : [...waterVolumeCategories, { ...item, sortOrder: waterVolumeCategories.length + 1 }];
+      persistWaterVolumes(next, `Saved water size "${item.labelEn}"`, 'crimson');
+    },
+    [persistWaterVolumes, waterVolumeCategories],
+  );
+
+  const moveWaterVolumeOrder = useCallback(
+    (id: string, direction: 'up' | 'down') => {
+      const ordered = [...waterVolumeCategories].sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = ordered.findIndex((v) => v.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx === -1 || swapIdx < 0 || swapIdx >= ordered.length) return;
+      const copy = [...ordered];
+      const tmp = copy[idx];
+      copy[idx] = copy[swapIdx];
+      copy[swapIdx] = tmp;
+      persistWaterVolumes(copy, 'Updated water bottle size order');
+    },
+    [persistWaterVolumes, waterVolumeCategories],
+  );
+
+  const toggleWaterVolumeActive = useCallback(
+    (id: string) => {
+      const next = waterVolumeCategories.map((v) =>
+        v.id === id ? { ...v, active: !v.active } : v,
+      );
+      persistWaterVolumes(next, 'Updated water size visibility');
+    },
+    [persistWaterVolumes, waterVolumeCategories],
+  );
+
+  const deleteWaterVolumeCategory = useCallback(
+    (id: string) => {
+      const target = waterVolumeCategories.find((v) => v.id === id);
+      const next = waterVolumeCategories.filter((v) => v.id !== id);
+      persistWaterVolumes(
+        next,
+        `Removed water size "${target?.labelEn ?? id}"`,
+        'crimson',
+      );
+    },
+    [persistWaterVolumes, waterVolumeCategories],
+  );
+
   const upsertBanner = useCallback(
     (banner: AdminBanner) => {
       const payload = cleanFirestoreData({
@@ -1079,18 +1413,162 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     pushToast('Exported Anosh catalog & orders JSON', 'blue');
   }, [banners, categories, customers, orders, products, pushToast]);
 
-  const resetDemoData = useCallback(() => {
-    seedFirestoreCatalog(true)
-      .then(() =>
-        pushToast('Synced Anosh catalog & seed data to Firestore', 'crimson'),
-      )
-      .catch((err) =>
-        pushToast(
-          err instanceof Error ? err.message : 'Seed sync failed',
-          'crimson',
-        ),
+  const resetDemoData = useCallback(async (): Promise<boolean> => {
+    try {
+      await seedFirestoreCatalog(true);
+      pushToast('Synced Anosh catalog & seed data to Firestore', 'crimson');
+      return true;
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Seed sync failed',
+        'crimson',
       );
+      return false;
+    }
   }, [pushToast, seedFirestoreCatalog]);
+
+  const removeMockData = useCallback(
+    async (
+      options: RemoveMockDataOptions = {
+        removeMockOrders: true,
+        removeMockProducts: true,
+        removeMockBanners: true,
+      },
+    ) => {
+      try {
+        if (adminAuth.currentUser) {
+          await ensureOwnerAdminToken(adminAuth.currentUser);
+        }
+
+        const [ordersSnap, prodSnap, bannerSnap, usersSnap, recoverySnap] =
+          await Promise.all([
+            getDocs(collection(adminDb, 'orders')),
+            getDocs(collection(adminDb, 'products')),
+            getDocs(collection(adminDb, 'banners')),
+            getDocs(collection(adminDb, 'users')),
+            options.removeAllRecoveryRequests
+              ? getDocs(collection(adminDb, 'recoveryRequests'))
+              : Promise.resolve(null),
+          ]);
+
+        const deleteRefs: ReturnType<typeof doc>[] = [];
+        let ordersDeleted = 0;
+        let productsDeleted = 0;
+        let bannersDeleted = 0;
+
+        for (const d of ordersSnap.docs) {
+          if (
+            options.removeAllOrders ||
+            (options.removeMockOrders && MOCK_ORDER_IDS.has(d.id))
+          ) {
+            deleteRefs.push(d.ref);
+            ordersDeleted += 1;
+          }
+        }
+
+        for (const d of prodSnap.docs) {
+          if (
+            options.removeAllProducts ||
+            (options.removeMockProducts && MOCK_PRODUCT_IDS.has(d.id))
+          ) {
+            deleteRefs.push(d.ref);
+            productsDeleted += 1;
+          }
+        }
+
+        for (const d of bannerSnap.docs) {
+          if (
+            options.removeAllBanners ||
+            (options.removeMockBanners && MOCK_BANNER_IDS.has(d.id))
+          ) {
+            deleteRefs.push(d.ref);
+            bannersDeleted += 1;
+          }
+        }
+
+        for (const d of usersSnap.docs) {
+          if (d.id.startsWith('cust-') || d.id.startsWith('demo-')) {
+            deleteRefs.push(d.ref);
+          }
+        }
+
+        if (recoverySnap) {
+          for (const d of recoverySnap.docs) {
+            deleteRefs.push(d.ref);
+          }
+        }
+
+        for (let i = 0; i < deleteRefs.length; i += 300) {
+          const batch = writeBatch(adminDb);
+          for (const ref of deleteRefs.slice(i, i + 300)) {
+            batch.delete(ref);
+          }
+          await batch.commit();
+        }
+
+        const iso = new Date().toISOString();
+        await setDoc(
+          doc(adminDb, 'settings', 'store'),
+          {
+            mockDataRemoved: true,
+            initialized: true,
+            removedAt: iso,
+          },
+          { merge: true },
+        );
+
+        mockDataRemovedRef.current = true;
+        setMockDataRemoved(true);
+        try {
+          window.localStorage.setItem(MOCK_REMOVED_PREF_KEY, 'true');
+        } catch {
+          // Ignore storage errors
+        }
+
+        if (options.removeMockProducts || options.removeAllProducts) {
+          setProducts((prev) =>
+            options.removeAllProducts
+              ? []
+              : prev.filter((p) => !MOCK_PRODUCT_IDS.has(p.id)),
+          );
+        }
+        if (options.removeMockBanners || options.removeAllBanners) {
+          setBanners((prev) =>
+            options.removeAllBanners
+              ? []
+              : prev.filter((b) => !MOCK_BANNER_IDS.has(b.id)),
+          );
+        }
+        setCustomers((prev) =>
+          prev.filter((c) => !c.id.startsWith('cust-') && !c.id.startsWith('demo-')),
+        );
+
+        pushToast(
+          `Removed mock data (${ordersDeleted} orders, ${productsDeleted} products, ${bannersDeleted} banners)`,
+          'blue',
+        );
+
+        return {
+          ok: true,
+          ordersDeleted,
+          productsDeleted,
+          bannersDeleted,
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to remove mock data.';
+        pushToast(msg, 'crimson');
+        return {
+          ok: false,
+          ordersDeleted: 0,
+          productsDeleted: 0,
+          bannersDeleted: 0,
+          error: msg,
+        };
+      }
+    },
+    [pushToast],
+  );
 
   const liveNonCancelledOrders = useMemo(
     () =>
@@ -1106,9 +1584,41 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const baselineHistoricalTotal = useMemo(
-    () => REVENUE_TREND_SEED.reduce((sum, d) => sum + d.revenueBhd, 0),
-    [],
+    () =>
+      mockDataRemoved
+        ? 0
+        : REVENUE_TREND_SEED.reduce((sum, d) => sum + d.revenueBhd, 0),
+    [mockDataRemoved],
   );
+
+  const revenueSeries = useMemo(
+    () =>
+      mockDataRemoved
+        ? buildLiveRevenueSeries(liveNonCancelledOrders)
+        : REVENUE_TREND_SEED,
+    [liveNonCancelledOrders, mockDataRemoved],
+  );
+
+  const mockDataSummary = useMemo<MockDataSummary>(() => {
+    const mockOrderCount = orders.filter((o) => MOCK_ORDER_IDS.has(o.id)).length;
+    const mockProductCount = products.filter((p) => MOCK_PRODUCT_IDS.has(p.id)).length;
+    const mockBannerCount = banners.filter((b) => MOCK_BANNER_IDS.has(b.id)).length;
+    const hasBaselineAnalytics = !mockDataRemoved;
+    return {
+      mockOrderCount,
+      mockProductCount,
+      mockBannerCount,
+      totalOrderCount: orders.length,
+      totalProductCount: products.length,
+      totalBannerCount: banners.length,
+      hasBaselineAnalytics,
+      hasAnyMockData:
+        mockOrderCount > 0 ||
+        mockProductCount > 0 ||
+        mockBannerCount > 0 ||
+        hasBaselineAnalytics,
+    };
+  }, [banners, mockDataRemoved, orders, products]);
 
   const totalRevenue = useMemo(
     () => Number((baselineHistoricalTotal + liveOrdersRevenue).toFixed(2)),
@@ -1193,7 +1703,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         (acc, p) => acc + p.variations.reduce((s, v) => s + v.stock, 0),
         0,
       );
-      const baseRevenue = BASELINE_CATEGORY_REVENUE[meta.id] ?? 0;
+      const baseRevenue = mockDataRemoved
+        ? 0
+        : (BASELINE_CATEGORY_REVENUE[meta.id] ?? 0);
       const revenueBhd = Number(
         (baseRevenue + (orderRevByCat[meta.id] ?? 0)).toFixed(2),
       );
@@ -1208,7 +1720,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         accentHex: meta.accentHex,
       };
     });
-  }, [categories, liveNonCancelledOrders, products]);
+  }, [categories, liveNonCancelledOrders, mockDataRemoved, products]);
 
   const recoverCustomerAccount = useCallback(
     async (input: {
@@ -1356,12 +1868,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleTheme,
       t,
       categories,
+      waterVolumeCategories,
       products,
       orders,
       banners,
       customers,
       recoveryRequests,
-      revenueSeries: REVENUE_TREND_SEED,
+      revenueSeries,
       toast,
       totalRevenue,
       activePipelineCount,
@@ -1380,6 +1893,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       moveCategoryOrder,
       toggleCategoryActive,
       deleteCategory,
+      upsertWaterVolumeCategory,
+      moveWaterVolumeOrder,
+      toggleWaterVolumeActive,
+      deleteWaterVolumeCategory,
       upsertProduct,
       deleteProduct,
       upsertBanner,
@@ -1388,6 +1905,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       uploadImageAsset,
       exportSnapshot,
       resetDemoData,
+      resetDataModalOpen,
+      setResetDataModalOpen,
+      mockDataRemoved,
+      mockDataSummary,
+      removeMockModalOpen,
+      setRemoveMockModalOpen,
+      removeMockData,
       recoverCustomerAccount,
       dismissRecoveryRequest,
       browserAlertPermission,
@@ -1413,11 +1937,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleTheme,
       t,
       categories,
+      waterVolumeCategories,
       products,
       orders,
       banners,
       customers,
       recoveryRequests,
+      revenueSeries,
       toast,
       totalRevenue,
       activePipelineCount,
@@ -1436,6 +1962,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       moveCategoryOrder,
       toggleCategoryActive,
       deleteCategory,
+      upsertWaterVolumeCategory,
+      moveWaterVolumeOrder,
+      toggleWaterVolumeActive,
+      deleteWaterVolumeCategory,
       upsertProduct,
       deleteProduct,
       upsertBanner,
@@ -1444,6 +1974,13 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       uploadImageAsset,
       exportSnapshot,
       resetDemoData,
+      resetDataModalOpen,
+      setResetDataModalOpen,
+      mockDataRemoved,
+      mockDataSummary,
+      removeMockModalOpen,
+      setRemoveMockModalOpen,
+      removeMockData,
       recoverCustomerAccount,
       dismissRecoveryRequest,
       browserAlertPermission,

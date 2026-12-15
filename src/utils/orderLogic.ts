@@ -11,6 +11,7 @@ import {
   ProductCategory,
   ProductSubCategory,
   ProductVariation,
+  WaterVolumeCategory,
 } from '../types';
 import {
   FAST_DELIVERY_FEE,
@@ -146,8 +147,73 @@ export interface ProductFilterParams {
   subCategory?: ProductSubCategory;
   query?: string;
   brand?: string | 'all';
+  volumeCategory?: WaterVolumeCategory | null;
   inStockOnly?: boolean;
   sortBy?: ProductSortOption;
+}
+
+/**
+ * Normalizes a bottle/container volume string (e.g. "1 Litre" -> "1l", "300 ml" -> "300ml").
+ */
+export function normalizeVolumeToken(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/litres?|liters?/g, 'l')
+    .replace(/millilitres?|milliliters?/g, 'ml')
+    .replace(/gallons?|gal/g, 'gal')
+    .replace(/\s+/g, '');
+  if (!cleaned) return '';
+  if (cleaned === '1000ml') return '1l';
+  if (cleaned === '1500ml') return '1.5l';
+  if (cleaned === '2000ml') return '2l';
+  if (cleaned === '5000ml') return '5l';
+  return cleaned;
+}
+
+/**
+ * Extracts normalized size tokens from variation labels (e.g. "2 x 20L" -> ["20l"]).
+ */
+export function extractVolumeTokens(raw: string): string[] {
+  const lower = raw
+    .trim()
+    .toLowerCase()
+    .replace(/litres?|liters?/g, 'l')
+    .replace(/millilitres?|milliliters?/g, 'ml')
+    .replace(/gallons?/g, 'gal');
+  const matches = lower.match(/\d+(?:\.\d+)?\s*(?:ml|l|gal)/g) ?? [];
+  const tokens = matches
+    .map((m) => normalizeVolumeToken(m))
+    .filter(Boolean);
+  if (tokens.length > 0) return tokens;
+  const fallback = normalizeVolumeToken(raw);
+  return fallback ? [fallback] : [];
+}
+
+/**
+ * Returns true if the product matches a configured Water volume category (optionally scoped to a brand).
+ */
+export function productMatchesWaterVolume(
+  product: Product,
+  volumeCat: WaterVolumeCategory,
+  brand?: string | 'all',
+): boolean {
+  if (product.subCategory === volumeCat.id) {
+    if (!brand || brand === 'all') return true;
+    return product.variations.some((v) => v.brand === brand);
+  }
+  const targetTokens = extractVolumeTokens(
+    volumeCat.volumeMatch || volumeCat.labelEn,
+  );
+  if (targetTokens.length === 0) return false;
+  return product.variations.some((v) => {
+    if (brand && brand !== 'all' && v.brand !== brand) return false;
+    const varTokens = [
+      ...extractVolumeTokens(v.volume),
+      ...extractVolumeTokens(v.sizeLabel),
+    ];
+    return targetTokens.some((t) => varTokens.includes(t));
+  });
 }
 
 const CATEGORY_SEARCH_TERMS: Record<ProductCategory, string> = {
@@ -181,6 +247,13 @@ export function filterAndSortProducts(
     if (params.brand && params.brand !== 'all') {
       const hasBrand = product.variations.some((v) => v.brand === params.brand);
       if (!hasBrand) {
+        return false;
+      }
+    }
+    if (params.volumeCategory) {
+      if (
+        !productMatchesWaterVolume(product, params.volumeCategory, params.brand)
+      ) {
         return false;
       }
     }
@@ -388,8 +461,8 @@ export function buildOrderRecord(input: {
     total: totals.total,
     status: 'pending',
     estimatedDelivery: etaLabel,
-    courierName: 'Marcus Vance',
-    courierPhone: '+1 555 890 3412',
+    courierName: 'Anosh Dispatch',
+    courierPhone: '+973 3925 5091',
     createdAt: iso,
     timeline: [
       {

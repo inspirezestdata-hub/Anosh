@@ -143,6 +143,16 @@ export interface StoreCategoryMeta {
   sortOrder: number;
 }
 
+export interface WaterVolumeCategory {
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  volumeMatch: string;
+  brandId?: string;
+  active: boolean;
+  sortOrder: number;
+}
+
 export interface User {
   id: string;
   fullName: string;

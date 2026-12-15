@@ -5,7 +5,6 @@ import { CompositeScreenProps } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeScreen } from '../../components/SafeScreen';
-import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
@@ -23,7 +22,6 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { MainTabParamList, OrderStatus, RootStackParamList } from '../../types';
-import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
 import {
   getOrderStatusLabel,
   isActiveOrderStatus,
@@ -532,7 +530,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                     </View>
                   </View>
 
-                  {/* Courier Partner Row */}
+                  {/* COD Summary & Track Action Row */}
                   <View
                     style={[
                       styles.courierBox,
@@ -542,11 +540,22 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                       },
                     ]}
                   >
-                    <Image
-                      source={IMAGE_REGISTRY['courier-avatar']}
-                      style={styles.courierAvatar}
-                      contentFit="cover"
-                    />
+                    <View
+                      style={[
+                        styles.courierAvatar,
+                        {
+                          backgroundColor: colors.surfaceBlueTint,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="car-outline"
+                        size={20}
+                        color={colors.primaryDark}
+                      />
+                    </View>
                     <View style={styles.courierInfo}>
                       <Text
                         style={[
@@ -554,7 +563,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                           { color: colors.textPrimary },
                         ]}
                       >
-                        {order.courierName}
+                        Cash on Delivery ({formatCurrency(order.total)})
                       </Text>
                       <Text
                         style={[
@@ -562,8 +571,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                           { color: colors.textSecondary },
                         ]}
                       >
-                        Delivery Partner • Cash on Delivery (
-                        {formatCurrency(order.total)})
+                        {order.estimatedDelivery} • Cash or BenefitPay
                       </Text>
                     </View>
                     <AnoshButton

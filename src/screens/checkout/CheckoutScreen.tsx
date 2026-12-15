@@ -1018,6 +1018,8 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
 
             <AnoshButton
               label={t('checkout.placeOrder')}
+              loading={submitting}
+              loadingLabel={t('checkout.placingOrder')}
               iconRight="arrow-forward"
               pill
               disabled={isBelowMinimum}
@@ -1357,5 +1359,6 @@ const styles = StyleSheet.create({
   },
   placeOrderBtn: {
     paddingHorizontal: 26,
+    minWidth: 162,
   },
 });

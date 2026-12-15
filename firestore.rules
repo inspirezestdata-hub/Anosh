@@ -83,5 +83,11 @@ service cloud.firestore {
     match /recoveryRequests/{requestId} {
       allow read, write: if isAdmin();
     }
+
+    // Store operational settings (mock data cleared / live launch state)
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }

@@ -6,6 +6,7 @@ import {
   Product,
   ProductCategory,
   RevenueDayPoint,
+  WaterVolumeCategory,
 } from '../types';
 
 export const COURIERS = [
@@ -897,6 +898,35 @@ export const WATER_BRAND_OPTIONS: BrandOption[] = [
   { id: 'AquaPeak', nameEn: 'AquaPeak', nameAr: 'أكوا بيك', isShowcase: false, defaultImageKey: 'product-water-20l' },
   { id: 'CrystalWell', nameEn: 'CrystalWell', nameAr: 'كريستال ويل', isShowcase: false, defaultImageKey: 'product-water-spring' },
 ];
+
+export const DEFAULT_WATER_VOLUME_CATEGORIES: WaterVolumeCategory[] = [
+  { id: 'vol-200ml', labelEn: '200ml', labelAr: '٢٠٠ مل', volumeMatch: '200ml', active: true, sortOrder: 1 },
+  { id: 'vol-300ml', labelEn: '300ml', labelAr: '٣٠٠ مل', volumeMatch: '300ml', active: true, sortOrder: 2 },
+  { id: 'vol-330ml', labelEn: '330ml', labelAr: '٣٣٠ مل', volumeMatch: '330ml', active: true, sortOrder: 3 },
+  { id: 'vol-400ml', labelEn: '400ml', labelAr: '٤٠٠ مل', volumeMatch: '400ml', active: true, sortOrder: 4 },
+  { id: 'vol-500ml', labelEn: '500ml', labelAr: '٥٠٠ مل', volumeMatch: '500ml', active: true, sortOrder: 5 },
+  { id: 'vol-1l', labelEn: '1 Litre', labelAr: '١ لتر', volumeMatch: '1l', active: true, sortOrder: 6 },
+  { id: 'vol-1_5l', labelEn: '1.5 Litre', labelAr: '١.٥ لتر', volumeMatch: '1.5l', active: true, sortOrder: 7 },
+  { id: 'vol-5l', labelEn: '5 Litre', labelAr: '٥ لتر', volumeMatch: '5l', active: true, sortOrder: 8 },
+  { id: 'vol-18_9l', labelEn: '18.9L / 5 Gal', labelAr: '١٨.٩ لتر', volumeMatch: '18.9l', active: true, sortOrder: 9 },
+  { id: 'vol-20l', labelEn: '20 Litre', labelAr: '٢٠ لتر', volumeMatch: '20l', active: true, sortOrder: 10 },
+];
+
+export function normalizeVolumeToken(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/litres?|liters?/g, 'l')
+    .replace(/millilitres?|milliliters?/g, 'ml')
+    .replace(/gallons?|gal/g, 'gal')
+    .replace(/\s+/g, '');
+  if (!cleaned) return '';
+  if (cleaned === '1000ml') return '1l';
+  if (cleaned === '1500ml') return '1.5l';
+  if (cleaned === '2000ml') return '2l';
+  if (cleaned === '5000ml') return '5l';
+  return cleaned;
+}
 
 export const SOFT_DRINK_BRAND_OPTIONS: BrandOption[] = [
   { id: 'Anosh Fizz', nameEn: 'Anosh Fizz', nameAr: 'أنوش فِز', isShowcase: true, defaultImageKey: 'product-soda-cola' },

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeScreen } from '../../components/SafeScreen';
-import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { ConfirmModal } from '../../components/ConfirmModal';
@@ -19,7 +18,6 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
-import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
 import {
   getOrderStatusLabel,
   ORDER_STEPS,
@@ -258,41 +256,6 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
             </View>
           </View>
         ) : null}
-
-        {/* Courier Partner Card */}
-        <View
-          style={[
-            styles.card,
-            SHADOWS.card,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            Delivery Partner
-          </Text>
-          <View style={styles.courierRow}>
-            <Image
-              source={IMAGE_REGISTRY['courier-avatar']}
-              style={styles.courierAvatar}
-              contentFit="cover"
-            />
-            <View style={styles.courierMetaWrap}>
-              <Text
-                style={[styles.courierName, { color: colors.textPrimary }]}
-              >
-                {order.courierName}
-              </Text>
-              <Text
-                style={[styles.courierSub, { color: colors.textSecondary }]}
-              >
-                Chilled Van Fleet • {order.courierPhone}
-              </Text>
-            </View>
-          </View>
-        </View>
 
         {/* Detailed Event Timeline */}
         <View
@@ -584,28 +547,6 @@ const styles = StyleSheet.create({
   stepTime: {
     fontFamily: FONTS.body,
     fontSize: 10.5,
-  },
-  courierRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  courierAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: RADII.pill,
-  },
-  courierMetaWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  courierName: {
-    fontFamily: FONTS.displayBold,
-    fontSize: 15,
-  },
-  courierSub: {
-    fontFamily: FONTS.body,
-    fontSize: 12.5,
   },
   timelineList: {
     gap: 12,

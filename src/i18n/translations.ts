@@ -108,6 +108,8 @@ export const EN_STRINGS = {
   'home.discoverEssentials': 'Discover Essentials',
   'home.filteredSelection': 'Filtered Selection',
   'home.popularPicks': 'Popular Picks',
+  'home.emptyStoreTitle': 'Fresh Stock Coming Soon',
+  'home.emptyStoreSub': 'New water packs and everyday essentials are being added to the catalog.',
   'home.exploreCatalog': 'Explore Full Catalog',
   'home.chipAll': 'All',
   'home.chipWater': 'Water',
@@ -143,6 +145,7 @@ export const EN_STRINGS = {
   'cat.viewAllSoftDrinks': 'View All Drinks',
   'cat.backToBrands': 'All Brands',
   'cat.showingBrand': 'Showing {{brand}} products',
+  'cat.allSizes': 'All Sizes',
 
   // Product Detail
   'detail.notFound': 'Product unavailable',
@@ -210,6 +213,7 @@ export const EN_STRINGS = {
   'checkout.codDesc': 'Pay with cash or BenefitPay',
   'checkout.itemsSummary': 'Items ({{count}})',
   'checkout.placeOrder': 'Place Order',
+  'checkout.placingOrder': 'Placing Order...',
 
   // Orders & Notifications
   'orders.title': 'My Orders',
@@ -424,6 +428,8 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'home.discoverEssentials': 'اكتشف المنتجات',
   'home.filteredSelection': 'اختيارات مفلترة',
   'home.popularPicks': 'الأكثر طلباً',
+  'home.emptyStoreTitle': 'سيتم إضافة المنتجات قريباً',
+  'home.emptyStoreSub': 'جاري تجهيز تشكيلة المياه والمستلزمات الطازجة في المتجر.',
   'home.exploreCatalog': 'استكشف الكتالوج الكامل',
   'home.chipAll': 'الكل',
   'home.chipWater': 'مياه',
@@ -459,6 +465,7 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'cat.viewAllSoftDrinks': 'عرض كل المشروبات',
   'cat.backToBrands': 'كل الماركات',
   'cat.showingBrand': 'عرض منتجات {{brand}}',
+  'cat.allSizes': 'كل الأحجام',
 
   // Product Detail
   'detail.notFound': 'المنتج غير متوفر',
@@ -526,6 +533,7 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'checkout.codDesc': 'ادفع نقداً أو عبر بنفت باي (BenefitPay)',
   'checkout.itemsSummary': 'المنتجات ({{count}})',
   'checkout.placeOrder': 'تأكيد الطلب',
+  'checkout.placingOrder': 'جاري التأكيد...',
 
   // Orders & Notifications
   'orders.title': 'طلباتي',
