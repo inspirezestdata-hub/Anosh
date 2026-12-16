@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import Svg, {
   Circle,
   Defs,
@@ -17,12 +18,39 @@ import { AnimatedPressable } from './Motion';
 
 interface BrandArtworkProps {
   brandId: string;
+  imageUrl?: string;
+  accentColor?: string;
 }
 
 /**
- * Vector emblem rendering each water and softdrink brand in crisp clarity.
+ * Displays an uploaded brand photo when provided, falling back to a crisp vector emblem.
  */
-export const BrandArtwork: React.FC<BrandArtworkProps> = ({ brandId }) => {
+export const BrandArtwork: React.FC<BrandArtworkProps> = ({
+  brandId,
+  imageUrl,
+  accentColor = '#0284C7',
+}) => {
+  const cleanUrl = imageUrl?.trim();
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [cleanUrl]);
+
+  if (cleanUrl && /^(https?:|data:|file:)/i.test(cleanUrl) && !imgError) {
+    return (
+      <View style={styles.artworkStage}>
+        <Image
+          source={{ uri: cleanUrl }}
+          style={styles.brandPhoto}
+          contentFit="contain"
+          transition={200}
+          onError={() => setImgError(true)}
+        />
+      </View>
+    );
+  }
+
   switch (brandId) {
     case 'Aqua Clear':
       return (
@@ -649,7 +677,7 @@ export const BrandArtwork: React.FC<BrandArtworkProps> = ({ brandId }) => {
           <Svg viewBox="0 0 180 110" width="90%" height="90%">
             <Defs>
               <LinearGradient id="customBrandGrad" x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0" stopColor="#0284C7" />
+                <Stop offset="0" stopColor={accentColor} />
                 <Stop offset="1" stopColor="#0E3B66" />
               </LinearGradient>
             </Defs>
@@ -761,7 +789,11 @@ export const CategoryBrandsGrid: React.FC<CategoryBrandsGridProps> = ({
                   ]}
                 >
                   <View style={styles.logoFrame}>
-                    <BrandArtwork brandId={brand.id} />
+                    <BrandArtwork
+                      brandId={brand.id}
+                      imageUrl={brand.imageUrl}
+                      accentColor={brand.accentColor}
+                    />
                   </View>
                   <View
                     style={[
@@ -852,6 +884,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: RADII.sm,
     overflow: 'hidden',
+  },
+  brandPhoto: {
+    width: '100%',
+    height: '100%',
   },
   divider: {
     height: 1,

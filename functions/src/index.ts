@@ -214,7 +214,7 @@ const CUSTOMER_STEP_META: Record<
   },
   accepted: {
     title: 'Confirmed',
-    description: 'Your order has been accepted and confirmed for dispatch.',
+    description: 'Your Cash on Delivery order has been confirmed for dispatch.',
     eta: STANDARD_DELIVERY_ETA,
     window: STANDARD_DELIVERY_ETA,
   },
@@ -521,7 +521,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       .collection('notifications')
       .doc();
 
-    const step = CUSTOMER_STEP_META.pending;
+    const step = CUSTOMER_STEP_META.accepted;
     const orderDoc = {
       id: orderRef.id,
       orderNumber,
@@ -545,7 +545,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       discount: savings,
       firstOrderDiscount,
       total,
-      status: 'pending' as OrderStatus,
+      status: 'accepted' as OrderStatus,
       estimatedDelivery: deliveryEta,
       deliveryWindow: deliveryEta,
       courierName: 'Anosh Dispatch',
@@ -554,7 +554,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       updatedAt: iso,
       timeline: [
         {
-          status: 'pending' as OrderStatus,
+          status: 'accepted' as OrderStatus,
           title: step.title,
           description: step.description,
           timestamp: iso,
@@ -568,9 +568,9 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       orderId: orderRef.id,
       orderNumber,
       type: 'order',
-      title: `Order ${orderNumber} Pending`,
-      message: `We received your Cash on Delivery order (${orderItems.length} item${orderItems.length === 1 ? '' : 's'}) totaling BD ${total.toFixed(2)}.`,
-      status: 'pending' as OrderStatus,
+      title: `Order ${orderNumber} Confirmed`,
+      message: `Your Cash on Delivery order (${orderItems.length} item${orderItems.length === 1 ? '' : 's'}) totaling BD ${total.toFixed(2)} is confirmed.`,
+      status: 'accepted' as OrderStatus,
       createdAt: iso,
       read: false,
     };
@@ -604,7 +604,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
         orderId: result.order.id,
         orderNumber: result.order.orderNumber,
         type: 'order',
-        status: 'pending',
+        status: 'accepted',
       },
     }),
   ]);
@@ -843,7 +843,7 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
       throw new HttpsError('not-found', 'Order not found.');
     }
     const order = orderSnap.data()!;
-    const prevStatus = String(order.status ?? 'pending') as OrderStatus;
+    const prevStatus = String(order.status ?? 'accepted') as OrderStatus;
     const hadCancelRequest = Boolean(order.cancellationRequested);
 
     // Restore stock if admin rejects or cancels an active order

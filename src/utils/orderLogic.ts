@@ -11,6 +11,7 @@ import {
   ProductCategory,
   ProductSubCategory,
   ProductVariation,
+  StoreBrandMeta,
   WaterVolumeCategory,
 } from '../types';
 import {
@@ -40,12 +41,15 @@ export function findVariation(
   variationId?: string,
   preferredBrand?: string,
 ): ProductVariation {
+  const targetBrand = preferredBrand?.trim().toLowerCase();
   return (
     (variationId
       ? product.variations.find((v) => v.id === variationId)
       : undefined) ??
-    (preferredBrand
-      ? product.variations.find((v) => v.brand === preferredBrand)
+    (targetBrand
+      ? product.variations.find(
+          (v) => v.brand.trim().toLowerCase() === targetBrand,
+        )
       : undefined) ??
     product.variations.find((v) => v.id === product.defaultVariationId) ??
     product.variations[0]
@@ -214,16 +218,22 @@ export function productMatchesWaterVolume(
   volumeCat: WaterVolumeCategory,
   brand?: string | 'all',
 ): boolean {
+  const targetBrand =
+    brand && brand !== 'all' ? brand.trim().toLowerCase() : undefined;
   if (product.subCategory === volumeCat.id) {
-    if (!brand || brand === 'all') return true;
-    return product.variations.some((v) => v.brand === brand);
+    if (!targetBrand) return true;
+    return product.variations.some(
+      (v) => v.brand.trim().toLowerCase() === targetBrand,
+    );
   }
   const targetTokens = extractVolumeTokens(
     volumeCat.volumeMatch || volumeCat.labelEn,
   );
   if (targetTokens.length === 0) return false;
   return product.variations.some((v) => {
-    if (brand && brand !== 'all' && v.brand !== brand) return false;
+    if (targetBrand && v.brand.trim().toLowerCase() !== targetBrand) {
+      return false;
+    }
     const varTokens = [
       ...extractVolumeTokens(v.volume),
       ...extractVolumeTokens(v.sizeLabel),
@@ -261,7 +271,10 @@ export function filterAndSortProducts(
       return false;
     }
     if (params.brand && params.brand !== 'all') {
-      const hasBrand = product.variations.some((v) => v.brand === params.brand);
+      const targetBrand = params.brand.trim().toLowerCase();
+      const hasBrand = product.variations.some(
+        (v) => v.brand.trim().toLowerCase() === targetBrand,
+      );
       if (!hasBrand) {
         return false;
       }
@@ -323,16 +336,10 @@ export const ORDER_STEPS: {
   description: string;
 }[] = [
   {
-    status: 'pending',
-    title: 'Pending',
-    shortLabel: 'Pending',
-    description: 'Your Cash on Delivery order is awaiting confirmation from Anosh Dispatch.',
-  },
-  {
     status: 'accepted',
     title: 'Confirmed',
     shortLabel: 'Confirmed',
-    description: 'Your order has been accepted and confirmed for dispatch.',
+    description: 'Your Cash on Delivery order has been confirmed for dispatch.',
   },
   {
     status: 'processing',
@@ -395,7 +402,6 @@ export function normalizeOrderStatus(raw: string): OrderStatus {
   switch (raw) {
     case 'placed':
     case 'pending':
-      return 'pending';
     case 'confirmed':
     case 'accepted':
       return 'accepted';
@@ -411,7 +417,7 @@ export function normalizeOrderStatus(raw: string): OrderStatus {
     case 'cancelled':
       return 'cancelled';
     default:
-      return 'pending';
+      return 'accepted';
   }
 }
 
@@ -428,7 +434,6 @@ export function getNextOrderStatus(
 export function getOrderStatusLabel(status: OrderStatus): string {
   switch (status) {
     case 'pending':
-      return 'Pending';
     case 'accepted':
       return 'Confirmed';
     case 'rejected':
@@ -510,14 +515,14 @@ export function buildOrderRecord(input: {
     discount: Number(totals.savings.toFixed(2)),
     firstOrderDiscount: totals.firstOrderDiscount,
     total: totals.total,
-    status: 'pending',
+    status: 'accepted',
     estimatedDelivery: etaLabel,
     courierName: 'Anosh Dispatch',
     courierPhone: '+973 3925 5091',
     createdAt: iso,
     timeline: [
       {
-        status: 'pending',
+        status: 'accepted',
         title: ORDER_STEPS[0].title,
         description: ORDER_STEPS[0].description,
         timestamp: iso,
@@ -531,9 +536,9 @@ export function buildOrderRecord(input: {
     orderId: order.id,
     orderNumber: order.orderNumber,
     type: 'order',
-    title: `Order ${order.orderNumber} Pending`,
-    message: `We received your Cash on Delivery order (${items.length} item${items.length === 1 ? '' : 's'}) totaling ${formatCurrency(totals.total)}.`,
-    status: 'pending',
+    title: `Order ${order.orderNumber} Confirmed`,
+    message: `Your Cash on Delivery order (${items.length} item${items.length === 1 ? '' : 's'}) totaling ${formatCurrency(totals.total)} is confirmed.`,
+    status: 'accepted',
     createdAt: iso,
     read: false,
   };
@@ -573,4 +578,113 @@ export function resolveNotificationTarget(input: {
   }
 
   return { kind: 'inbox' };
+}
+
+/**
+ * Normalizes persisted Firestore brand entries from settings/brands.
+ */
+export function sanitizeStoreBrandList(rawItems: unknown[]): StoreBrandMeta[] {
+  const list: StoreBrandMeta[] = [];
+  rawItems.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const raw = entry as Record<string, unknown>;
+    const enName = String(raw.enName ?? '').trim();
+    if (!enName) return;
+    const id = String(raw.id ?? enName).trim() || enName;
+    const category = (String(raw.category ?? 'water').trim() ||
+      'water') as ProductCategory;
+    const arName = String(raw.arName ?? enName).trim() || enName;
+    const subtitleEn =
+      String(raw.subtitleEn ?? '').trim() ||
+      (category === 'water'
+        ? 'Pure Bottled Water'
+        : category === 'soft_drinks'
+          ? 'Cold Beverages'
+          : 'Featured Brand');
+    const subtitleAr =
+      String(raw.subtitleAr ?? '').trim() ||
+      (category === 'water'
+        ? 'مياه شرب نقية'
+        : category === 'soft_drinks'
+          ? 'مشروبات باردة'
+          : 'علامة مميزة');
+    const accentColor = String(raw.accentColor ?? '#0284C7').trim() || '#0284C7';
+    const imageUrl =
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim()
+        : undefined;
+    list.push({
+      id,
+      category,
+      enName,
+      arName,
+      subtitleEn,
+      subtitleAr,
+      accentColor,
+      imageUrl,
+      active: raw.active !== false,
+      sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : idx + 1,
+    });
+  });
+  return list.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+}
+
+/**
+ * Resolves the ordered brand grid for a category by combining admin-managed brands with ad-hoc catalog product brands.
+ */
+export function getBrandsForCategory(
+  category: ProductCategory | 'all',
+  storeBrands: readonly StoreBrandMeta[],
+  products: readonly Product[],
+): StoreBrandMeta[] | undefined {
+  if (category === 'all') return undefined;
+
+  const configured = storeBrands
+    .filter((b) => b.category === category)
+    .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+
+  const activeConfigured = configured.filter((b) => b.active !== false);
+  const known = new Set<string>();
+  configured.forEach((b) => {
+    known.add(b.id.trim().toLowerCase());
+    known.add(b.enName.trim().toLowerCase());
+  });
+
+  const discovered: StoreBrandMeta[] = [];
+  if (activeConfigured.length > 0) {
+    products
+      .filter((p) => p.category === category)
+      .forEach((p) =>
+        p.variations.forEach((v) => {
+          const bName = v.brand.trim();
+          if (bName && !known.has(bName.toLowerCase())) {
+            known.add(bName.toLowerCase());
+            discovered.push({
+              id: bName,
+              category,
+              enName: bName,
+              arName: bName,
+              subtitleEn:
+                category === 'water'
+                  ? 'Pure Bottled Water'
+                  : category === 'soft_drinks'
+                    ? 'Cold Beverages'
+                    : 'Featured Brand',
+              subtitleAr:
+                category === 'water'
+                  ? 'مياه شرب نقية'
+                  : category === 'soft_drinks'
+                    ? 'مشروبات باردة'
+                    : 'علامة مميزة',
+              accentColor: '#0284C7',
+              active: true,
+              sortOrder: activeConfigured.length + discovered.length + 1,
+            });
+          }
+        }),
+      );
+  }
+
+  const combined = [...activeConfigured, ...discovered];
+  return combined.length > 0 ? combined : undefined;
 }

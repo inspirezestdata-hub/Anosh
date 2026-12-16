@@ -93,7 +93,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
 
-  const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const pendingOrders = orders.filter(
+    (o) => o.status === 'accepted' || o.status === 'pending',
+  );
   const cancellationRequests = orders.filter(
     (o) =>
       o.cancellationRequested &&

@@ -143,6 +143,19 @@ export interface StoreCategoryMeta {
   sortOrder: number;
 }
 
+export interface StoreBrandMeta {
+  id: string;
+  category: ProductCategory;
+  enName: string;
+  arName: string;
+  subtitleEn: string;
+  subtitleAr: string;
+  accentColor: string;
+  imageUrl?: string;
+  active?: boolean;
+  sortOrder?: number;
+}
+
 export interface StoreContactInfo {
   callNumber: string;
   whatsappNumber: string;

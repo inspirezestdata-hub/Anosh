@@ -4,7 +4,6 @@ import { getStatusLabel } from '../i18n/strings';
 import { AdminLanguage, OrderStatus } from '../types';
 
 export const ORDER_STATUS_OPTIONS: readonly OrderStatus[] = [
-  'pending',
   'accepted',
   'processing',
   'on_the_way',

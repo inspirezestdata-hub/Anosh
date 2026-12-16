@@ -47,6 +47,7 @@ import {
   firestoreDb,
 } from '../config/firebase';
 import {
+  DEFAULT_STORE_BRANDS,
   DEFAULT_WATER_VOLUME_CATEGORIES,
   DEMO_ADDRESSES,
   DEMO_USER,
@@ -65,6 +66,7 @@ import {
   Product,
   ProductCategory,
   PromoBanner,
+  StoreBrandMeta,
   StoreCategoryMeta,
   StoreContactInfo,
   User,
@@ -82,6 +84,7 @@ import {
   isFirstOrderDiscountEligible,
   normalizeOrderStatus,
   normalizeVolumeToken,
+  sanitizeStoreBrandList,
   validateMinimumOrder,
 } from '../utils/orderLogic';
 import {
@@ -93,6 +96,7 @@ import {
 const RECENT_SEARCHES_KEY = '@anosh/recent_searches_v1';
 const MOCK_REMOVED_CACHE_KEY = '@anosh/store_mock_removed_v1';
 const STORE_CONTACT_CACHE_KEY = '@anosh/store_contact_v1';
+const STORE_BRANDS_CACHE_KEY = '@anosh/store_brands_v1';
 
 const DEFAULT_CATEGORIES: StoreCategoryMeta[] = CATEGORY_CARDS.map((c, idx) => ({
   id: c.id,
@@ -121,6 +125,7 @@ interface AppContextValue {
   isHydrated: boolean;
   currentUser: User | null;
   categories: StoreCategoryMeta[];
+  brands: StoreBrandMeta[];
   storeContact: StoreContactInfo;
   waterVolumeCategories: WaterVolumeCategory[];
   products: Product[];
@@ -302,8 +307,8 @@ function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Orde
     ? raw.timeline.map((ev) => {
         const e = ev as Record<string, unknown>;
         return {
-          status: normalizeOrderStatus(String(e.status ?? 'pending')),
-          title: String(e.title ?? 'Pending'),
+          status: normalizeOrderStatus(String(e.status ?? 'accepted')),
+          title: String(e.title ?? 'Confirmed'),
           description: String(e.description ?? ''),
           timestamp: String(e.timestamp ?? raw.createdAt ?? new Date().toISOString()),
         };
@@ -330,7 +335,7 @@ function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Orde
     discount: Number(raw.discount ?? 0),
     firstOrderDiscount: Number(raw.firstOrderDiscount ?? 0),
     total: Number(raw.total ?? 0),
-    status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+    status: normalizeOrderStatus(String(raw.status ?? 'accepted')),
     cancellationRequested: raw.cancellationRequested === true,
     cancellationRequestedAt:
       typeof raw.cancellationRequestedAt === 'string' &&
@@ -372,6 +377,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   const [categories, setCategories] = useState<StoreCategoryMeta[]>(DEFAULT_CATEGORIES);
+  const [brands, setBrands] = useState<StoreBrandMeta[]>(() => [
+    ...DEFAULT_STORE_BRANDS,
+  ]);
   const [storeContact, setStoreContact] = useState<StoreContactInfo>({
     callNumber: DEFAULT_STORE_CALL_NUMBER,
     whatsappNumber: DEFAULT_STORE_WHATSAPP_NUMBER,
@@ -514,6 +522,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       })
       .catch(() => {});
 
+    AsyncStorage.getItem(STORE_BRANDS_CACHE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setBrands(sanitizeStoreBrandList(parsed));
+        }
+      })
+      .catch(() => {});
+
     const unsubSettings = onSnapshot(
       doc(firestoreDb, 'settings', 'store'),
       (snap) => {
@@ -570,6 +588,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const rawItems = snap.data()?.items;
         if (!Array.isArray(rawItems)) return;
         setWaterVolumeCategories(sanitizeWaterVolumeList(rawItems));
+      },
+      () => {},
+    );
+
+    const unsubBrands = onSnapshot(
+      doc(firestoreDb, 'settings', 'brands'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const rawItems = snap.data()?.items;
+        if (!Array.isArray(rawItems)) return;
+        const parsed = sanitizeStoreBrandList(rawItems);
+        setBrands(parsed);
+        AsyncStorage.setItem(
+          STORE_BRANDS_CACHE_KEY,
+          JSON.stringify(parsed),
+        ).catch(() => {});
       },
       () => {},
     );
@@ -646,6 +680,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       clearTimeout(hydrationTimer);
       unsubSettings();
       unsubWaterVolumes();
+      unsubBrands();
       unsubCategories();
       unsubProducts();
       unsubBanners();
@@ -834,7 +869,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             categoryId: cleanCat,
             title: String(raw.title ?? ''),
             message: String(raw.message ?? ''),
-            status: normalizeOrderStatus(String(raw.status ?? 'pending')),
+            status: normalizeOrderStatus(String(raw.status ?? 'accepted')),
             createdAt: String(raw.createdAt ?? new Date().toISOString()),
             read: Boolean(raw.read),
           };
@@ -907,9 +942,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const refreshData = useCallback(async () => {
     try {
       const uid = fbUser?.uid ?? firebaseAuth.currentUser?.uid;
-      const [settingsSnap, waterVolSnap, catSnap, prodSnap, banSnap, addrSnap] = await Promise.all([
+      const [settingsSnap, waterVolSnap, brandsSnap, catSnap, prodSnap, banSnap, addrSnap] = await Promise.all([
         getDoc(doc(firestoreDb, 'settings', 'store')).catch(() => null),
         getDoc(doc(firestoreDb, 'settings', 'waterVolumes')).catch(() => null),
+        getDoc(doc(firestoreDb, 'settings', 'brands')).catch(() => null),
         getDocs(fsQuery(collection(firestoreDb, 'categories'), orderBy('sortOrder', 'asc'))),
         getDocs(collection(firestoreDb, 'products')),
         getDocs(collection(firestoreDb, 'banners')),
@@ -921,6 +957,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setWaterVolumeCategories(
           sanitizeWaterVolumeList(waterVolSnap.data()!.items as unknown[]),
         );
+      }
+      if (brandsSnap?.exists() && Array.isArray(brandsSnap.data()?.items)) {
+        const parsedBrands = sanitizeStoreBrandList(
+          brandsSnap.data()!.items as unknown[],
+        );
+        setBrands(parsedBrands);
+        AsyncStorage.setItem(
+          STORE_BRANDS_CACHE_KEY,
+          JSON.stringify(parsedBrands),
+        ).catch(() => {});
       }
       const mockRemoved = Boolean(
         settingsSnap?.exists() && settingsSnap.data()?.mockDataRemoved === true,
@@ -1724,7 +1770,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             recentPlacedOrderIdRef.current = null;
           }
         }, 8000);
-        showToast(`Order ${order.orderNumber} Pending`, 'Cash on Delivery confirmed.');
+        showToast(`Order ${order.orderNumber} Confirmed`, 'Cash on Delivery confirmed.');
         return { ok: true, data: order };
       } catch (err) {
         const errorMsg = formatFirebaseError(err, 'Could not place order.');
@@ -1917,6 +1963,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     isHydrated,
     currentUser,
     categories,
+    brands,
     storeContact,
     waterVolumeCategories,
     products,

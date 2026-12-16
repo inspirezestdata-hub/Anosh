@@ -401,13 +401,13 @@ export const NotificationsView: React.FC = () => {
             </h4>
             <ul className="mt-3 space-y-2 text-xs text-[#475569] dark:text-[#CBD5E1]">
               <li className="flex items-center justify-between">
-                <span>Order Placed (Pending)</span>
+                <span>Order Placed (Confirmed)</span>
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                   Inbox + Push
                 </span>
               </li>
               <li className="flex items-center justify-between">
-                <span>Status Updates (Accepted → Delivered)</span>
+                <span>Status Updates (Confirmed → Delivered)</span>
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                   Inbox + Push
                 </span>

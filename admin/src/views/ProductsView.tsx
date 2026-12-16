@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Edit3, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Edit3, ImagePlus, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import { BrandModal, BrandModalInitial } from '../components/BrandModal';
 import { StockStatusBadge } from '../components/StatusBadge';
 import { useAdmin } from '../context/AdminContext';
 import {
@@ -9,7 +10,12 @@ import {
   formatBhd,
   getImageUrl,
 } from '../data/seed';
-import { Product, ProductCategory, ProductVariation } from '../types';
+import {
+  Product,
+  ProductCategory,
+  ProductVariation,
+  StoreBrandMeta,
+} from '../types';
 
 const IMAGE_KEY_OPTIONS = [
   'product-water-20l',
@@ -50,17 +56,40 @@ interface ProductFormDraft {
 function buildCategoryBrandOptions(
   category: ProductCategory,
   products: Product[],
+  storeBrands: StoreBrandMeta[],
 ): BrandOption[] {
-  const base = CATEGORY_BRAND_OPTIONS[category] ?? [];
-  const seen = new Set(base.map((b) => b.id));
-  const extras: BrandOption[] = [];
+  const managed = storeBrands.filter((b) => b.category === category);
+  const options: BrandOption[] = [];
+  const seen = new Set<string>();
+
+  for (const b of managed) {
+    seen.add(b.id.trim().toLowerCase());
+    seen.add(b.enName.trim().toLowerCase());
+    if (!b.active) continue;
+    options.push({
+      id: b.id,
+      nameEn: b.enName,
+      nameAr: b.arName,
+      isShowcase: true,
+      imageUrl: b.imageUrl,
+    });
+  }
+
+  const basePresets = CATEGORY_BRAND_OPTIONS[category] ?? [];
+  for (const preset of basePresets) {
+    if (!preset.isShowcase && !seen.has(preset.id.toLowerCase())) {
+      seen.add(preset.id.toLowerCase());
+      options.push(preset);
+    }
+  }
+
   for (const product of products) {
     if (product.category !== category) continue;
     for (const v of product.variations) {
       const trimmed = v.brand.trim();
-      if (trimmed && !seen.has(trimmed)) {
-        seen.add(trimmed);
-        extras.push({
+      if (trimmed && !seen.has(trimmed.toLowerCase())) {
+        seen.add(trimmed.toLowerCase());
+        options.push({
           id: trimmed,
           nameEn: trimmed,
           nameAr: trimmed,
@@ -69,7 +98,7 @@ function buildCategoryBrandOptions(
       }
     }
   }
-  return [...base, ...extras];
+  return options;
 }
 
 function draftFromProduct(
@@ -77,7 +106,9 @@ function draftFromProduct(
   preferredCategory: ProductCategory = 'water',
 ): ProductFormDraft {
   if (!product) {
-    const defaults = CATEGORY_PRODUCT_DEFAULTS[preferredCategory];
+    const defaults =
+      CATEGORY_PRODUCT_DEFAULTS[preferredCategory] ??
+      CATEGORY_PRODUCT_DEFAULTS.water;
     return {
       id: `prod-${Date.now()}`,
       name: '',
@@ -124,6 +155,7 @@ function draftFromProduct(
 export const ProductsView: React.FC = () => {
   const {
     categories,
+    brands,
     waterVolumeCategories,
     products,
     productCategoryFilter: selectedCat,
@@ -152,26 +184,39 @@ export const ProductsView: React.FC = () => {
   const [imageManuallyPicked, setImageManuallyPicked] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [brandModalDraft, setBrandModalDraft] =
+    useState<BrandModalInitial | null>(null);
 
   useEffect(() => {
     setBrandFilter('all');
   }, [selectedCat]);
 
   const filterBrandOptions = useMemo(() => {
-    if (selectedCat !== 'water' && selectedCat !== 'soft_drinks') return [];
-    return buildCategoryBrandOptions(selectedCat, products);
-  }, [products, selectedCat]);
+    if (selectedCat === 'all') return [];
+    return buildCategoryBrandOptions(selectedCat, products, brands);
+  }, [brands, products, selectedCat]);
 
   const draftBrandOptions = useMemo(() => {
-    if (
-      !editingDraft ||
-      (editingDraft.category !== 'water' &&
-        editingDraft.category !== 'soft_drinks')
-    ) {
-      return [];
-    }
-    return buildCategoryBrandOptions(editingDraft.category, products);
-  }, [editingDraft, products]);
+    if (!editingDraft) return [];
+    return buildCategoryBrandOptions(editingDraft.category, products, brands);
+  }, [brands, editingDraft, products]);
+
+  const openBrandCreatorForDraft = () => {
+    if (!editingDraft) return;
+    setBrandModalDraft({
+      isNew: true,
+      id: '',
+      category: editingDraft.category,
+      enName: '',
+      arName: '',
+      subtitleEn: '',
+      subtitleAr: '',
+      accentColor: '#0284C7',
+      imageUrl: undefined,
+      active: true,
+      sortOrder: brands.length + 1,
+    });
+  };
 
   const filteredProducts = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -218,7 +263,8 @@ export const ProductsView: React.FC = () => {
       id: editingDraft.existingVariations[0]?.id ?? `var-${Date.now()}`,
       brand:
         editingDraft.brand.trim() ||
-        CATEGORY_PRODUCT_DEFAULTS[editingDraft.category].defaultBrand,
+        (CATEGORY_PRODUCT_DEFAULTS[editingDraft.category]?.defaultBrand ??
+          'Anosh'),
       volume: editingDraft.volume.trim() || '1L',
       sizeLabel: editingDraft.sizeLabel.trim() || 'Standard Pack',
       price: priceNum,
@@ -581,10 +627,20 @@ export const ProductsView: React.FC = () => {
                   value={editingDraft.category}
                   onChange={(e) => {
                     const nextCat = e.target.value as ProductCategory;
-                    const defaults = CATEGORY_PRODUCT_DEFAULTS[nextCat];
+                    const defaults =
+                      CATEGORY_PRODUCT_DEFAULTS[nextCat] ??
+                      CATEGORY_PRODUCT_DEFAULTS.water;
                     const prevCat = editingDraft.category;
-                    const prevCatBrands = CATEGORY_BRAND_OPTIONS[prevCat] ?? [];
-                    const nextCatBrands = CATEGORY_BRAND_OPTIONS[nextCat] ?? [];
+                    const prevCatBrands = buildCategoryBrandOptions(
+                      prevCat,
+                      products,
+                      brands,
+                    );
+                    const nextCatBrands = buildCategoryBrandOptions(
+                      nextCat,
+                      products,
+                      brands,
+                    );
                     const isBrandFromOtherPreset =
                       prevCatBrands.some(
                         (b) => b.id === editingDraft.brand,
@@ -723,11 +779,34 @@ export const ProductsView: React.FC = () => {
 
               {draftBrandOptions.length > 0 ? (
                 <div className="block text-xs font-semibold">
-                  <label className="block">
-                    {editingDraft.category === 'water'
-                      ? 'Water Brand'
-                      : 'Softdrinks Brand'}
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="product-brand-select" className="font-semibold">
+                      Brand
+                    </label>
+                    <button
+                      type="button"
+                      onClick={openBrandCreatorForDraft}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-[#0E3B66] hover:underline dark:text-[#38BDF8]"
+                    >
+                      <ImagePlus className="h-3 w-3" />
+                      <span>+ New Brand with Photo</span>
+                    </button>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2">
+                    {(() => {
+                      const pickedBrand = draftBrandOptions.find(
+                        (b) => b.id === editingDraft.brand,
+                      );
+                      return pickedBrand?.imageUrl ? (
+                        <img
+                          src={pickedBrand.imageUrl}
+                          alt={pickedBrand.nameEn}
+                          className="h-9 w-9 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-contain p-0.5 dark:border-[#273552]"
+                        />
+                      ) : null;
+                    })()}
                     <select
+                      id="product-brand-select"
                       value={
                         customBrandMode ||
                         !draftBrandOptions.some(
@@ -741,6 +820,10 @@ export const ProductsView: React.FC = () => {
                         const matched = draftBrandOptions.some(
                           (b) => b.id === editingDraft.brand,
                         );
+                        if (val === '__new_brand__') {
+                          openBrandCreatorForDraft();
+                          return;
+                        }
                         if (val === '__custom__') {
                           setCustomBrandMode(true);
                           setEditingDraft({
@@ -765,7 +848,7 @@ export const ProductsView: React.FC = () => {
                               : editingDraft.imageKey,
                         });
                       }}
-                      className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                      className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
                     >
                       <optgroup label="App Showcase Brands">
                         {draftBrandOptions
@@ -789,9 +872,10 @@ export const ProductsView: React.FC = () => {
                             ))}
                         </optgroup>
                       )}
-                      <option value="__custom__">+ Custom brand name...</option>
+                      <option value="__new_brand__">+ Add New Brand with Photo...</option>
+                      <option value="__custom__">+ Type Custom Brand Name...</option>
                     </select>
-                  </label>
+                  </div>
                   {(customBrandMode ||
                     !draftBrandOptions.some(
                       (b) => b.id === editingDraft.brand,
@@ -811,9 +895,22 @@ export const ProductsView: React.FC = () => {
                   )}
                 </div>
               ) : (
-                <label className="block text-xs font-semibold">
-                  Brand (Primary Variation)
+                <div className="block text-xs font-semibold">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="product-brand-input" className="font-semibold">
+                      Brand (Primary Variation)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={openBrandCreatorForDraft}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-[#0E3B66] hover:underline dark:text-[#38BDF8]"
+                    >
+                      <ImagePlus className="h-3 w-3" />
+                      <span>+ Add Brand with Photo</span>
+                    </button>
+                  </div>
                   <input
+                    id="product-brand-input"
                     value={editingDraft.brand}
                     onChange={(e) =>
                       setEditingDraft({
@@ -823,7 +920,7 @@ export const ProductsView: React.FC = () => {
                     }
                     className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
                   />
-                </label>
+                </div>
               )}
 
               <label className="block text-xs font-semibold">
@@ -953,6 +1050,23 @@ export const ProductsView: React.FC = () => {
           </form>
         </div>
       ) : null}
+
+      <BrandModal
+        initialDraft={brandModalDraft}
+        onClose={() => setBrandModalDraft(null)}
+        onSaved={(saved) => {
+          setCustomBrandMode(false);
+          setEditingDraft((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  category: saved.category,
+                  brand: saved.id,
+                }
+              : null,
+          );
+        }}
+      />
     </div>
   );
 };

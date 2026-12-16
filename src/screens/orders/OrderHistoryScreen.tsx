@@ -452,7 +452,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                     </View>
                   </View>
 
-                  {/* 5-Step Horizontal Stepper */}
+                  {/* Stepper */}
                   <View
                     style={[
                       styles.stepperContainer,
@@ -532,7 +532,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                               ]}
                               numberOfLines={1}
                             >
-                              {event ? formatTimeShort(event.timestamp) : 'Pending'}
+                              {event ? formatTimeShort(event.timestamp) : '—'}
                             </Text>
                           </View>
                         );
@@ -630,6 +630,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
 
                   {/* Active Order Actions */}
                   <View style={styles.activeActionsRow}>
+                    {/* Temporarily commented out: customer cancel option
                     {canCustomerCancelOrder(
                       order.status,
                       order.cancellationRequested,
@@ -645,6 +646,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                         />
                       </View>
                     ) : null}
+                    */}
                     <View style={styles.activeActionCell}>
                       <AnoshButton
                         label={t('orders.track')}
@@ -879,6 +881,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
       </ScrollView>
       </FocusReveal>
 
+      {/* Temporarily commented out: customer cancel confirmation modal
       <ConfirmModal
         visible={Boolean(cancelTargetOrder)}
         title={t('tracking.cancelTitle')}
@@ -902,6 +905,7 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
           }
         }}
       />
+      */}
     </SafeScreen>
   );
 };

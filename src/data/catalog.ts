@@ -3,20 +3,13 @@ import {
   Product,
   ProductCategory,
   PromoBanner,
+  StoreBrandMeta,
   User,
   WaterVolumeCategory,
 } from '../types';
 import { hashPasswordSync } from '../utils/validation';
 
-export interface CategoryBrandMeta {
-  readonly id: string;
-  readonly category: ProductCategory;
-  readonly enName: string;
-  readonly arName: string;
-  readonly subtitleEn: string;
-  readonly subtitleAr: string;
-  readonly accentColor: string;
-}
+export type CategoryBrandMeta = StoreBrandMeta;
 
 export type WaterBrandMeta = CategoryBrandMeta;
 
@@ -140,6 +133,15 @@ export const BRANDS_BY_CATEGORY: Partial<
   water: WATER_BRANDS,
   soft_drinks: SOFT_DRINK_BRANDS,
 };
+
+export const DEFAULT_STORE_BRANDS: readonly CategoryBrandMeta[] = [
+  ...WATER_BRANDS,
+  ...SOFT_DRINK_BRANDS,
+].map((b, idx) => ({
+  ...b,
+  active: true,
+  sortOrder: idx + 1,
+}));
 
 export const WATER_SUBCATEGORIES = [
   { id: 'all', label: 'All Water', icon: 'water-outline' as const },

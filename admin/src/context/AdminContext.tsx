@@ -37,6 +37,7 @@ import {
 } from '../config/firebase';
 import {
   CATEGORIES_META,
+  DEFAULT_STORE_BRANDS,
   DEFAULT_WATER_VOLUME_CATEGORIES,
   INITIAL_BANNERS,
   INITIAL_CUSTOMERS,
@@ -44,6 +45,7 @@ import {
   INITIAL_PRODUCTS,
   normalizeVolumeToken,
   REVENUE_TREND_SEED,
+  sanitizeAdminStoreBrandList,
 } from '../data/seed';
 import { ADMIN_STRINGS, AdminStringKey } from '../i18n/strings';
 import {
@@ -62,6 +64,7 @@ import {
   ProductVariation,
   RecoveryRequestStatus,
   RevenueDayPoint,
+  StoreBrandMeta,
   StoreContactInfo,
   WaterVolumeCategory,
 } from '../types';
@@ -141,6 +144,7 @@ interface AdminContextValue {
 
   // Store Data
   categories: CategoryMeta[];
+  brands: StoreBrandMeta[];
   waterVolumeCategories: WaterVolumeCategory[];
   products: Product[];
   orders: Order[];
@@ -182,6 +186,10 @@ interface AdminContextValue {
   moveCategoryOrder: (categoryId: string, direction: 'up' | 'down') => void;
   toggleCategoryActive: (categoryId: string) => void;
   deleteCategory: (categoryId: string) => void;
+  upsertBrand: (brand: StoreBrandMeta) => void;
+  moveBrandOrder: (brandId: string, direction: 'up' | 'down') => void;
+  toggleBrandActive: (brandId: string) => void;
+  deleteBrand: (brandId: string) => void;
   upsertWaterVolumeCategory: (vol: WaterVolumeCategory) => void;
   moveWaterVolumeOrder: (id: string, direction: 'up' | 'down') => void;
   toggleWaterVolumeActive: (id: string) => void;
@@ -305,7 +313,6 @@ function normalizeOrderStatus(raw: string): OrderStatus {
   switch (raw) {
     case 'placed':
     case 'pending':
-      return 'pending';
     case 'confirmed':
     case 'accepted':
       return 'accepted';
@@ -321,7 +328,7 @@ function normalizeOrderStatus(raw: string): OrderStatus {
     case 'cancelled':
       return 'cancelled';
     default:
-      return 'pending';
+      return 'accepted';
   }
 }
 
@@ -474,6 +481,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     'all' | ProductCategory
   >('all');
   const [categories, setCategories] = useState<CategoryMeta[]>(CATEGORIES_META);
+  const [brands, setBrands] = useState<StoreBrandMeta[]>(DEFAULT_STORE_BRANDS);
   const [waterVolumeCategories, setWaterVolumeCategories] = useState<
     WaterVolumeCategory[]
   >(DEFAULT_WATER_VOLUME_CATEGORIES);
@@ -552,11 +560,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       await ensureOwnerAdminToken(adminAuth.currentUser);
     }
 
-    const [prodSnap, catSnap, settingsSnap, waterVolSnap] = await Promise.all([
+    const [prodSnap, catSnap, settingsSnap, waterVolSnap, brandsSnap] = await Promise.all([
       getDocs(collection(adminDb, 'products')),
       getDocs(collection(adminDb, 'categories')),
       getDoc(doc(adminDb, 'settings', 'store')).catch(() => null),
       getDoc(doc(adminDb, 'settings', 'waterVolumes')).catch(() => null),
+      getDoc(doc(adminDb, 'settings', 'brands')).catch(() => null),
     ]);
 
     const storeMeta = settingsSnap?.exists()
@@ -572,6 +581,20 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         },
         { merge: true },
       ).catch(() => {});
+    }
+
+    if (!brandsSnap?.exists() || force) {
+      await setDoc(
+        doc(adminDb, 'settings', 'brands'),
+        {
+          items: cleanFirestoreData(DEFAULT_STORE_BRANDS),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      ).catch(() => {});
+      if (force) {
+        setBrands(DEFAULT_STORE_BRANDS);
+      }
     }
 
     if (!force && (storeMeta?.mockDataRemoved === true || storeMeta?.initialized === true)) {
@@ -784,6 +807,17 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       () => {},
     );
 
+    const unsubBrands = onSnapshot(
+      doc(adminDb, 'settings', 'brands'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const rawItems = snap.data()?.items;
+        if (!Array.isArray(rawItems)) return;
+        setBrands(sanitizeAdminStoreBrandList(rawItems));
+      },
+      () => {},
+    );
+
     const unsubCategories = onSnapshot(
       query(collection(adminDb, 'categories'), orderBy('sortOrder', 'asc')),
       (snap) => {
@@ -824,7 +858,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         const mapped: Order[] = snap.docs.map((d) => {
           const raw = d.data() as Record<string, unknown>;
           const addr = (raw.address as Record<string, unknown>) ?? {};
-          const status = normalizeOrderStatus(String(raw.status ?? 'pending'));
+          const status = normalizeOrderStatus(String(raw.status ?? 'accepted'));
           const cancellationRequested =
             raw.cancellationRequested === true &&
             status !== 'cancelled' &&
@@ -880,7 +914,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         for (const ord of mapped) {
           if (!seenOrderIdsRef.current.has(ord.id)) {
             seenOrderIdsRef.current.add(ord.id);
-            if (ord.status === 'pending') {
+            if (ord.status === 'accepted' || ord.status === 'pending') {
               const title = `New COD Order #${ord.orderNumber}`;
               const body = `${ord.customerName} • BD ${ord.total.toFixed(2)} (${ord.city})`;
               pushToast(`${title} • ${body}`, 'crimson');
@@ -1071,6 +1105,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       unsubStoreSettings();
       unsubWaterVolumes();
+      unsubBrands();
       unsubCategories();
       unsubProducts();
       unsubOrders();
@@ -1335,6 +1370,109 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [products, pushToast, reportMutationError],
   );
 
+  const persistBrands = useCallback(
+    (nextList: StoreBrandMeta[], toastText: string, tone: 'crimson' | 'blue' = 'blue') => {
+      const normalized = [...nextList]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
+      setBrands(normalized);
+      setDoc(
+        doc(adminDb, 'settings', 'brands'),
+        {
+          items: cleanFirestoreData(normalized),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      )
+        .then(() => pushToast(toastText, tone))
+        .catch((err) => reportMutationError(err, 'Failed to save store brands'));
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const upsertBrand = useCallback(
+    (brand: StoreBrandMeta) => {
+      const cleanName = brand.enName.trim();
+      if (!cleanName) return;
+      const item: StoreBrandMeta = {
+        ...brand,
+        id: brand.id.trim() || cleanName,
+        enName: cleanName,
+        arName: brand.arName.trim() || cleanName,
+        subtitleEn:
+          brand.subtitleEn.trim() ||
+          (brand.category === 'water'
+            ? 'Pure Bottled Water'
+            : brand.category === 'soft_drinks'
+              ? 'Cold Beverages'
+              : 'Featured Brand'),
+        subtitleAr:
+          brand.subtitleAr.trim() ||
+          (brand.category === 'water'
+            ? 'مياه شرب نقية'
+            : brand.category === 'soft_drinks'
+              ? 'مشروبات باردة'
+              : 'علامة مميزة'),
+        accentColor: brand.accentColor.trim() || '#0284C7',
+        imageUrl: brand.imageUrl?.trim() || undefined,
+      };
+      const existsIdx = brands.findIndex(
+        (b) => b.id.toLowerCase() === item.id.toLowerCase(),
+      );
+      const next =
+        existsIdx >= 0
+          ? brands.map((b, i) => (i === existsIdx ? item : b))
+          : [...brands, { ...item, sortOrder: brands.length + 1 }];
+      persistBrands(next, `Saved brand "${item.enName}"`, 'crimson');
+    },
+    [brands, persistBrands],
+  );
+
+  const moveBrandOrder = useCallback(
+    (brandId: string, direction: 'up' | 'down') => {
+      const ordered = [...brands].sort((a, b) => a.sortOrder - b.sortOrder);
+      const target = ordered.find((b) => b.id === brandId);
+      if (!target) return;
+      const sameCategoryIndices = ordered
+        .map((b, i) => (b.category === target.category ? i : -1))
+        .filter((i) => i !== -1);
+      const posInCat = sameCategoryIndices.indexOf(
+        ordered.findIndex((b) => b.id === brandId),
+      );
+      const swapPos = direction === 'up' ? posInCat - 1 : posInCat + 1;
+      if (posInCat === -1 || swapPos < 0 || swapPos >= sameCategoryIndices.length) {
+        return;
+      }
+      const idxA = sameCategoryIndices[posInCat];
+      const idxB = sameCategoryIndices[swapPos];
+      const copy = [...ordered];
+      const tmp = copy[idxA];
+      copy[idxA] = copy[idxB];
+      copy[idxB] = tmp;
+      persistBrands(copy, 'Updated brand display order');
+    },
+    [brands, persistBrands],
+  );
+
+  const toggleBrandActive = useCallback(
+    (brandId: string) => {
+      const next = brands.map((b) =>
+        b.id === brandId ? { ...b, active: !b.active } : b,
+      );
+      persistBrands(next, 'Updated brand visibility');
+    },
+    [brands, persistBrands],
+  );
+
+  const deleteBrand = useCallback(
+    (brandId: string) => {
+      const target = brands.find((b) => b.id === brandId);
+      const next = brands.filter((b) => b.id !== brandId);
+      persistBrands(next, `Removed brand "${target?.enName ?? brandId}"`, 'crimson');
+    },
+    [brands, persistBrands],
+  );
+
   const persistWaterVolumes = useCallback(
     (nextList: WaterVolumeCategory[], toastText: string, tone: 'crimson' | 'blue' = 'blue') => {
       const normalized = [...nextList]
@@ -1458,6 +1596,12 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       id: string,
       file: File,
     ): Promise<string> => {
+      if (!file.type.startsWith('image/')) {
+        throw new Error('Please choose a valid image file (PNG, JPG, WebP).');
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error('Image must be smaller than 5 MB.');
+      }
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const ref = storageRef(adminStorage, `${folder}/${id}-${Date.now()}-${safeName}`);
       await uploadBytes(ref, file);
@@ -1473,6 +1617,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       currency: 'BD',
       freeDeliveryThresholdBhd: 7,
       categories,
+      brands,
       products,
       orders,
       banners,
@@ -1488,7 +1633,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     link.click();
     URL.revokeObjectURL(url);
     pushToast('Exported Anosh catalog & orders JSON', 'blue');
-  }, [banners, categories, customers, orders, products, pushToast]);
+  }, [banners, brands, categories, customers, orders, products, pushToast]);
 
   const resetDemoData = useCallback(async (): Promise<boolean> => {
     try {
@@ -1973,6 +2118,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleTheme,
       t,
       categories,
+      brands,
       waterVolumeCategories,
       products,
       orders,
@@ -1998,6 +2144,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       moveCategoryOrder,
       toggleCategoryActive,
       deleteCategory,
+      upsertBrand,
+      moveBrandOrder,
+      toggleBrandActive,
+      deleteBrand,
       upsertWaterVolumeCategory,
       moveWaterVolumeOrder,
       toggleWaterVolumeActive,
@@ -2046,6 +2196,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleTheme,
       t,
       categories,
+      brands,
       waterVolumeCategories,
       products,
       orders,
@@ -2071,6 +2222,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       moveCategoryOrder,
       toggleCategoryActive,
       deleteCategory,
+      upsertBrand,
+      moveBrandOrder,
+      toggleBrandActive,
+      deleteBrand,
       upsertWaterVolumeCategory,
       moveWaterVolumeOrder,
       toggleWaterVolumeActive,

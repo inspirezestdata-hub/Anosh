@@ -7,11 +7,14 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  ImagePlus,
   Plus,
   Smartphone,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
+import { BrandModal, BrandModalInitial } from '../components/BrandModal';
 import { useAdmin } from '../context/AdminContext';
 import {
   formatBhd,
@@ -19,7 +22,7 @@ import {
   normalizeVolumeToken,
   WATER_BRAND_OPTIONS,
 } from '../data/seed';
-import { CategoryMeta, WaterVolumeCategory } from '../types';
+import { CategoryMeta, ProductCategory, WaterVolumeCategory } from '../types';
 
 const IMAGE_CHOICES = [
   'product-water-20l',
@@ -92,6 +95,7 @@ interface CategoryDraft {
 export const CategoriesView: React.FC = () => {
   const {
     categories,
+    brands,
     waterVolumeCategories,
     products,
     categoryStats,
@@ -102,6 +106,9 @@ export const CategoriesView: React.FC = () => {
     moveCategoryOrder,
     toggleCategoryActive,
     deleteCategory,
+    moveBrandOrder,
+    toggleBrandActive,
+    deleteBrand,
     upsertWaterVolumeCategory,
     moveWaterVolumeOrder,
     toggleWaterVolumeActive,
@@ -111,12 +118,68 @@ export const CategoriesView: React.FC = () => {
 
   const [draft, setDraft] = useState<CategoryDraft | null>(null);
   const [slugEditedManually, setSlugEditedManually] = useState(false);
+  const [brandModalDraft, setBrandModalDraft] =
+    useState<BrandModalInitial | null>(null);
+  const [brandCatFilter, setBrandCatFilter] = useState<'all' | ProductCategory>(
+    'all',
+  );
   const [volDraft, setVolDraft] = useState<WaterVolumeDraft | null>(null);
   const [volBrandFilter, setVolBrandFilter] = useState<string>('all');
   const q = globalQuery.trim().toLowerCase();
 
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories],
+  );
+
+  const visibleBrands = useMemo(() => {
+    return brands.filter((b) => {
+      if (brandCatFilter !== 'all' && b.category !== brandCatFilter) return false;
+      if (!q) return true;
+      return `${b.enName} ${b.arName} ${b.subtitleEn} ${b.subtitleAr} ${b.category}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [brandCatFilter, brands, q]);
+
+  const productCountByBrandKey = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const product of products) {
+      const seenInProduct = new Set<string>();
+      for (const v of product.variations) {
+        const key = `${product.category}::${v.brand.trim().toLowerCase()}`;
+        if (!seenInProduct.has(key)) {
+          seenInProduct.add(key);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [products]);
+
+  const openNewBrandModal = () => {
+    const defaultCategory: ProductCategory =
+      brandCatFilter !== 'all' ? brandCatFilter : 'water';
+    setBrandModalDraft({
+      isNew: true,
+      id: '',
+      category: defaultCategory,
+      enName: '',
+      arName: '',
+      subtitleEn: '',
+      subtitleAr: '',
+      accentColor: '#0284C7',
+      imageUrl: undefined,
+      active: true,
+      sortOrder: brands.length + 1,
+    });
+  };
+
   const waterBrandChoices = useMemo(() => {
-    const names = new Set<string>(WATER_BRAND_OPTIONS.map((b) => b.id));
+    const names = new Set<string>(
+      brands.filter((b) => b.category === 'water').map((b) => b.id),
+    );
+    WATER_BRAND_OPTIONS.forEach((b) => names.add(b.id));
     products
       .filter((p) => p.category === 'water')
       .forEach((p) =>
@@ -125,7 +188,7 @@ export const CategoriesView: React.FC = () => {
         }),
       );
     return Array.from(names);
-  }, [products]);
+  }, [brands, products]);
 
   const visibleWaterVolumes = useMemo(() => {
     return waterVolumeCategories.filter((v) => {
@@ -272,21 +335,31 @@ export const CategoriesView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-extrabold text-[#0F172A] dark:text-white">
-            {t('navCategories')}
+            {t('navCategoriesTitle')}
           </h1>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
             {t('categoriesSubtitle')}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{t('addCategory')}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openNewBrandModal}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A2C4D]"
+          >
+            <ImagePlus className="h-4 w-4" />
+            <span>{t('addBrand')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t('addCategory')}</span>
+          </button>
+        </div>
       </div>
 
       {/* Live 4x2 Mobile Storefront Preview Card */}
@@ -663,6 +736,237 @@ export const CategoriesView: React.FC = () => {
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Store Brands & Photos (`Categories -> Water / Softdrinks -> Brands Grid`) */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs sm:p-5 dark:border-[#273552] dark:bg-[#151E32]">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFE4E6] text-[#9E1B2A] dark:bg-[#4A1822] dark:text-[#FF8FA3]">
+              <Tags className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                {t('brandsSectionTitle')}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#94A3B8]">
+                {t('brandsSectionSub')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter store brands by category"
+              value={brandCatFilter}
+              onChange={(e) =>
+                setBrandCatFilter(e.target.value as 'all' | ProductCategory)
+              }
+              className="h-9 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-semibold text-[#0F172A] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white"
+            >
+              <option value="all">
+                {t('allCategories')} ({brands.length})
+              </option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {language === 'ar' ? cat.nameAr : cat.nameEn}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={openNewBrandModal}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A2C4D]"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span>{t('addBrand')}</span>
+            </button>
+          </div>
+        </div>
+
+        {visibleBrands.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#CBD5E1] py-10 text-center text-xs text-[#64748B] dark:border-[#334155] dark:text-[#94A3B8]">
+            <p>{t('noResults')}</p>
+            <button
+              type="button"
+              onClick={openNewBrandModal}
+              className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#7F1522]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t('addBrand')}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {visibleBrands.map((brand) => {
+              const catMeta = categoryMap.get(brand.category);
+              const catLabel = catMeta
+                ? language === 'ar'
+                  ? catMeta.nameAr
+                  : catMeta.nameEn
+                : brand.category;
+              const sameCategoryList = brands.filter(
+                (b) => b.category === brand.category,
+              );
+              const posInCategory = sameCategoryList.findIndex(
+                (b) => b.id === brand.id,
+              );
+              const linkedCount =
+                productCountByBrandKey.get(
+                  `${brand.category}::${brand.id.trim().toLowerCase()}`,
+                ) ?? 0;
+
+              return (
+                <article
+                  key={brand.id}
+                  className={`flex flex-col justify-between overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#FAFAFC] p-3 text-xs transition hover:border-[#CBD5E1] dark:border-[#273552] dark:bg-[#1E2A45] ${
+                    !brand.active ? 'opacity-60' : ''
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-1.5 dark:border-[#334155]">
+                        {brand.imageUrl ? (
+                          <img
+                            src={brand.imageUrl}
+                            alt={brand.enName}
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <span
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold text-white"
+                            style={{ backgroundColor: brand.accentColor }}
+                          >
+                            {brand.enName.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="inline-flex max-w-[110px] truncate rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
+                            style={{
+                              backgroundColor: catMeta?.accentHex ?? brand.accentColor,
+                            }}
+                          >
+                            {catLabel}
+                          </span>
+                          <span className="tabular-nums text-[10px] font-bold text-[#64748B] dark:text-[#94A3B8]">
+                            #{posInCategory + 1}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 truncate text-sm font-extrabold text-[#0F172A] dark:text-white">
+                          {brand.enName}
+                        </p>
+                        <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                          {brand.arName}
+                        </p>
+                        <p className="mt-1 truncate text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                          {language === 'ar' ? brand.subtitleAr : brand.subtitleEn}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2 text-[10px] dark:border-[#273552]">
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-bold ${
+                          brand.imageUrl
+                            ? 'bg-[#DCFCE7] text-[#166534] dark:bg-[#14532D] dark:text-[#BBF7D0]'
+                            : 'bg-[#F1F5F9] text-[#475569] dark:bg-[#151E32] dark:text-[#CBD5E1]'
+                        }`}
+                      >
+                        {brand.imageUrl ? 'Photo Uploaded' : 'Built-in Emblem'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openCategoryProducts(brand.category)}
+                        className="tabular-nums cursor-pointer font-bold text-[#0284C7] hover:underline"
+                      >
+                        {linkedCount} {linkedCount === 1 ? 'product' : 'products'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between gap-1 pt-1">
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={posInCategory <= 0}
+                        aria-label={`Move ${brand.enName} up`}
+                        onClick={() => moveBrandOrder(brand.id, 'up')}
+                        className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-[#151E32]"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={posInCategory >= sameCategoryList.length - 1}
+                        aria-label={`Move ${brand.enName} down`}
+                        onClick={() => moveBrandOrder(brand.id, 'down')}
+                        className="cursor-pointer rounded-md p-1 text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-[#151E32]"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Toggle visibility for ${brand.enName}`}
+                        onClick={() => toggleBrandActive(brand.id)}
+                        className="cursor-pointer rounded-md p-1.5 text-[#64748B] hover:bg-white hover:text-[#0284C7] dark:hover:bg-[#151E32]"
+                      >
+                        {brand.active ? (
+                          <Eye className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Edit brand ${brand.enName}`}
+                        onClick={() =>
+                          setBrandModalDraft({
+                            isNew: false,
+                            id: brand.id,
+                            category: brand.category,
+                            enName: brand.enName,
+                            arName: brand.arName,
+                            subtitleEn: brand.subtitleEn,
+                            subtitleAr: brand.subtitleAr,
+                            accentColor: brand.accentColor,
+                            imageUrl: brand.imageUrl,
+                            active: brand.active,
+                            sortOrder: brand.sortOrder,
+                          })
+                        }
+                        className="cursor-pointer rounded-md p-1.5 text-[#64748B] hover:bg-white hover:text-[#0F172A] dark:hover:bg-[#151E32]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete brand ${brand.enName}`}
+                        title={
+                          linkedCount > 0
+                            ? `${linkedCount} product(s) use this brand`
+                            : 'Delete brand'
+                        }
+                        onClick={() => deleteBrand(brand.id)}
+                        className="cursor-pointer rounded-md p-1.5 text-[#64748B] hover:bg-[#FEE2E2] hover:text-[#DC2626]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Water Brand Bottle Size Categories (`Categories -> Water -> Brand -> 300ml, 400ml, 1 Litre...`) */}
@@ -1119,6 +1423,11 @@ export const CategoriesView: React.FC = () => {
           </form>
         </div>
       ) : null}
+
+      <BrandModal
+        initialDraft={brandModalDraft}
+        onClose={() => setBrandModalDraft(null)}
+      />
     </div>
   );
 };

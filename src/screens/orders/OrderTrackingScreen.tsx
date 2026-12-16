@@ -67,9 +67,10 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
   const isRejected = order.status === 'rejected';
   const isCancelled = order.status === 'cancelled';
   const isFailed = isCancelled || isRejected;
-  const activeStepIndex = ORDER_STEPS.findIndex(
+  const rawStepIndex = ORDER_STEPS.findIndex(
     (s) => s.status === order.status,
   );
+  const activeStepIndex = rawStepIndex === -1 ? 0 : rawStepIndex;
 
   return (
     <SafeScreen style={[styles.safe, { backgroundColor: colors.surface }]}>
@@ -183,6 +184,8 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
               </Text>
             </View>
           </View>
+        ) : null}
+        {/* Temporarily commented out: customer cancel option
         ) : canCancel ? (
           <AnoshButton
             label={t('tracking.cancelOrder')}
@@ -192,8 +195,9 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
             onPress={() => setCancelModalOpen(true)}
           />
         ) : null}
+        */}
 
-        {/* Horizontal 5-Step Stepper */}
+        {/* Horizontal Stepper */}
         {!isFailed ? (
           <View
             style={[
@@ -289,7 +293,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
                         ]}
                         numberOfLines={1}
                       >
-                        {event ? formatTimeShort(event.timestamp) : 'Pending'}
+                        {event ? formatTimeShort(event.timestamp) : '—'}
                       </Text>
                     </View>
                   );
@@ -478,6 +482,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
         </RevealView>
       </ScrollView>
 
+      {/* Temporarily commented out: customer cancel confirmation modal
       <ConfirmModal
         visible={cancelModalOpen}
         title={t('tracking.cancelTitle')}
@@ -499,6 +504,7 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
           }
         }}
       />
+      */}
     </SafeScreen>
   );
 };

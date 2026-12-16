@@ -6,6 +6,7 @@ import {
   Product,
   ProductCategory,
   RevenueDayPoint,
+  StoreBrandMeta,
   WaterVolumeCategory,
 } from '../types';
 
@@ -751,7 +752,7 @@ export const INITIAL_ORDERS: Order[] = [
     deliveryFee: 0,
     total: 97.0,
     paymentMethod: 'cash_on_delivery',
-    status: 'pending',
+    status: 'accepted',
     courierName: 'Tariq Al-Mansoor',
     createdAt: '2026-12-09T09:50:00.000Z',
     deliveryWindow: 'Within 12 hours',
@@ -885,6 +886,7 @@ export interface BrandOption {
   nameAr: string;
   isShowcase: boolean;
   defaultImageKey?: string;
+  imageUrl?: string;
 }
 
 export const WATER_BRAND_OPTIONS: BrandOption[] = [
@@ -941,6 +943,186 @@ export const CATEGORY_BRAND_OPTIONS: Partial<Record<ProductCategory, BrandOption
   water: WATER_BRAND_OPTIONS,
   soft_drinks: SOFT_DRINK_BRAND_OPTIONS,
 };
+
+export const DEFAULT_STORE_BRANDS: StoreBrandMeta[] = [
+  {
+    id: 'Aqua Clear',
+    category: 'water',
+    enName: 'Aqua Clear',
+    arName: 'اكوا كلير',
+    subtitleEn: 'Pure Bottled Water',
+    subtitleAr: 'مياه شرب نقية',
+    accentColor: '#1E64A8',
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'Aqua 8',
+    category: 'water',
+    enName: 'Aqua 8',
+    arName: 'اكوا 8',
+    subtitleEn: 'Alkaline pH 8 Water',
+    subtitleAr: 'مياه قلوية pH 8',
+    accentColor: '#6D2878',
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'Aqua 7',
+    category: 'water',
+    enName: 'Aqua 7',
+    arName: 'اكوا 7',
+    subtitleEn: 'Natural Drinking Water',
+    subtitleAr: 'مياه شرب طبيعية',
+    accentColor: '#0284C7',
+    active: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'Aqua Cool',
+    category: 'water',
+    enName: 'Aqua Cool',
+    arName: 'اكوا كول',
+    subtitleEn: 'Ultra Pure Drinking Water',
+    subtitleAr: 'مياه فائقة النقاء',
+    accentColor: '#0F5D9E',
+    active: true,
+    sortOrder: 4,
+  },
+  {
+    id: 'Areej',
+    category: 'water',
+    enName: 'Areej',
+    arName: 'أريج',
+    subtitleEn: 'Balanced Mineral Water',
+    subtitleAr: 'مياه معدنية متوازنة',
+    accentColor: '#1E40AF',
+    active: true,
+    sortOrder: 5,
+  },
+  {
+    id: 'Furata',
+    category: 'water',
+    enName: 'Furata',
+    arName: 'فراتا',
+    subtitleEn: '0% Sodium Pure Water',
+    subtitleAr: 'مياه صافية 0% صوديوم',
+    accentColor: '#1D63DC',
+    active: true,
+    sortOrder: 6,
+  },
+  {
+    id: 'Anosh Fizz',
+    category: 'soft_drinks',
+    enName: 'Anosh Fizz',
+    arName: 'أنوش فِز',
+    subtitleEn: 'Classic & Zero Colas',
+    subtitleAr: 'كولا كلاسيك وزِيرو',
+    accentColor: '#C81E2B',
+    active: true,
+    sortOrder: 7,
+  },
+  {
+    id: 'RedSpark',
+    category: 'soft_drinks',
+    enName: 'RedSpark',
+    arName: 'ريد سبارك',
+    subtitleEn: 'Berry, Cherry & Cola Fizz',
+    subtitleAr: 'فوران التوت والكرز والكولا',
+    accentColor: '#E11D48',
+    active: true,
+    sortOrder: 8,
+  },
+  {
+    id: 'BlueWave',
+    category: 'soft_drinks',
+    enName: 'BlueWave',
+    arName: 'بلو ويف',
+    subtitleEn: 'Crisp Lemon-Lime & Club Soda',
+    subtitleAr: 'ليمون منعش وصودا صافية',
+    accentColor: '#0284C7',
+    active: true,
+    sortOrder: 9,
+  },
+  {
+    id: 'CrispCo',
+    category: 'soft_drinks',
+    enName: 'CrispCo',
+    arName: 'كريسب كو',
+    subtitleEn: 'Tonic, Ginger Ale & Craft Mixers',
+    subtitleAr: 'تونيك وزنجبيل وميكسرات فوارة',
+    accentColor: '#0F766E',
+    active: true,
+    sortOrder: 10,
+  },
+  {
+    id: 'OrangePop',
+    category: 'soft_drinks',
+    enName: 'OrangePop',
+    arName: 'أورنج بوب',
+    subtitleEn: 'Bold Citrus & Blood Orange Fizz',
+    subtitleAr: 'مشروبات البرتقال والمانجو الفوارة',
+    accentColor: '#EA580C',
+    active: true,
+    sortOrder: 11,
+  },
+  {
+    id: 'FrostDew',
+    category: 'soft_drinks',
+    enName: 'FrostDew',
+    arName: 'فروست ديو',
+    subtitleEn: 'Charged Citrus & Mint Surge',
+    subtitleAr: 'انتعاش الحمضيات والنعناع المثلج',
+    accentColor: '#16A34A',
+    active: true,
+    sortOrder: 12,
+  },
+];
+
+export function sanitizeAdminStoreBrandList(rawItems: unknown[]): StoreBrandMeta[] {
+  const list: StoreBrandMeta[] = [];
+  rawItems.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const raw = entry as Record<string, unknown>;
+    const enName = String(raw.enName ?? '').trim();
+    if (!enName) return;
+    const id = String(raw.id ?? enName).trim() || enName;
+    const category = (String(raw.category ?? 'water').trim() || 'water') as ProductCategory;
+    const arName = String(raw.arName ?? enName).trim() || enName;
+    const subtitleEn =
+      String(raw.subtitleEn ?? '').trim() ||
+      (category === 'water'
+        ? 'Pure Bottled Water'
+        : category === 'soft_drinks'
+          ? 'Cold Beverages'
+          : 'Featured Brand');
+    const subtitleAr =
+      String(raw.subtitleAr ?? '').trim() ||
+      (category === 'water'
+        ? 'مياه شرب نقية'
+        : category === 'soft_drinks'
+          ? 'مشروبات باردة'
+          : 'علامة مميزة');
+    const accentColor = String(raw.accentColor ?? '#0284C7').trim() || '#0284C7';
+    const imageUrl =
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim()
+        : undefined;
+    list.push({
+      id,
+      category,
+      enName,
+      arName,
+      subtitleEn,
+      subtitleAr,
+      accentColor,
+      imageUrl,
+      active: raw.active !== false,
+      sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : idx + 1,
+    });
+  });
+  return list.sort((a, b) => a.sortOrder - b.sortOrder);
+}
 
 export const CATEGORY_PRODUCT_DEFAULTS: Record<
   ProductCategory,

@@ -21,6 +21,7 @@ import {
   canCustomerCancelOrder,
   filterAndSortProducts,
   findVariation,
+  getBrandsForCategory,
   getNextOrderStatus,
   getOrderStatusLabel,
   getStockMeta,
@@ -31,6 +32,7 @@ import {
   normalizeVolumeToken,
   productMatchesWaterVolume,
   resolveNotificationTarget,
+  sanitizeStoreBrandList,
   validateMinimumOrder,
 } from '../utils/orderLogic';
 import {
@@ -260,7 +262,7 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   });
 
   assert.equal(order.paymentMethod, 'cash_on_delivery');
-  assert.equal(order.status, 'pending');
+  assert.equal(order.status, 'accepted');
   assert.equal(order.deliverySpeed, 'standard');
   assert.equal(order.estimatedDelivery, 'Within 12 hours');
 
@@ -293,7 +295,6 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   assert.equal(notification.read, false);
   assert.match(notification.message, /BD \d+\.\d{2}/);
 
-  assert.equal(getNextOrderStatus('pending'), 'accepted');
   assert.equal(getNextOrderStatus('accepted'), 'processing');
   assert.equal(getNextOrderStatus('processing'), 'on_the_way');
   assert.equal(getNextOrderStatus('on_the_way'), 'delivered');
@@ -301,10 +302,12 @@ test('buildOrderRecord creates Cash on Delivery order and status progression', (
   assert.equal(getNextOrderStatus('rejected'), null);
   assert.equal(getNextOrderStatus('cancelled'), null);
   assert.equal(getOrderStatusLabel('accepted'), 'Confirmed');
+  assert.equal(getOrderStatusLabel('pending'), 'Confirmed');
   assert.equal(getOrderStatusLabel('rejected'), 'Rejected');
   assert.equal(getOrderStatusLabel('processing'), 'Processing');
   assert.equal(getOrderStatusLabel('on_the_way'), 'On the Way');
-  assert.equal(normalizeOrderStatus('placed'), 'pending');
+  assert.equal(normalizeOrderStatus('placed'), 'accepted');
+  assert.equal(normalizeOrderStatus('pending'), 'accepted');
   assert.equal(normalizeOrderStatus('confirmed'), 'accepted');
   assert.equal(normalizeOrderStatus('out_for_delivery'), 'on_the_way');
   assert.equal(isActiveOrderStatus('processing'), true);
@@ -433,4 +436,95 @@ test('omitUndefined strips optional undefined address fields before Firestore wr
   assert.equal(formatStoreTelUrl('+971 50 123 4567'), 'tel:+971501234567');
   assert.equal(formatStoreWhatsAppDigits('39255091'), '97339255091');
   assert.equal(formatStoreWhatsAppDigits('00973 3600 1234'), '97336001234');
+});
+
+test('sanitizeStoreBrandList & getBrandsForCategory preserve uploaded brand photos, order, and visibility', () => {
+  const parsed = sanitizeStoreBrandList([
+    {
+      id: 'Mai Dubai',
+      category: 'water',
+      enName: 'Mai Dubai',
+      arName: 'ماي دبي',
+      subtitleEn: 'Bottled Drinking Water',
+      subtitleAr: 'مياه شرب معبأة',
+      accentColor: '#9E1B2A',
+      imageUrl: 'https://firebasestorage.googleapis.com/v0/b/anosh/o/mai-dubai.png',
+      active: true,
+      sortOrder: 2,
+    },
+    {
+      id: 'Aqua Clear',
+      category: 'water',
+      enName: 'Aqua Clear',
+      arName: 'اكوا كلير',
+      active: false,
+      sortOrder: 1,
+    },
+    {
+      id: 'SunPress',
+      category: 'juices',
+      enName: 'SunPress',
+      arName: 'صن برس',
+      imageUrl: 'https://example.com/sunpress.jpg',
+      active: true,
+      sortOrder: 3,
+    },
+    {
+      // Missing enName should be ignored safely
+      category: 'water',
+      enName: '   ',
+    },
+  ]);
+
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].id, 'Aqua Clear');
+  assert.equal(parsed[1].id, 'Mai Dubai');
+  assert.equal(
+    parsed[1].imageUrl,
+    'https://firebasestorage.googleapis.com/v0/b/anosh/o/mai-dubai.png',
+  );
+  assert.equal(parsed[2].arName, 'صن برس');
+
+  const waterBrands = getBrandsForCategory('water', parsed, INITIAL_PRODUCTS);
+  assert.ok(waterBrands);
+  // Paused configured brand ('Aqua Clear') stays hidden even though mock products reference it
+  assert.equal(
+    waterBrands?.some((b) => b.id === 'Aqua Clear'),
+    false,
+  );
+  // Newly added active brand with photo is preserved cleanly
+  const mai = waterBrands?.find((b) => b.id === 'Mai Dubai');
+  assert.ok(mai);
+  assert.equal(
+    mai?.imageUrl,
+    'https://firebasestorage.googleapis.com/v0/b/anosh/o/mai-dubai.png',
+  );
+
+  // Admin-added brands in non-water/softdrink categories activate brand cards for that category
+  const juiceBrands = getBrandsForCategory('juices', parsed, INITIAL_PRODUCTS);
+  assert.ok(juiceBrands);
+  assert.equal(juiceBrands?.[0]?.id, 'SunPress');
+  assert.equal(juiceBrands?.[0]?.imageUrl, 'https://example.com/sunpress.jpg');
+
+  // Categories without configured brands keep direct product browsing
+  assert.equal(getBrandsForCategory('tissue', parsed, INITIAL_PRODUCTS), undefined);
+  assert.equal(getBrandsForCategory('all', parsed, INITIAL_PRODUCTS), undefined);
+
+  // Case-insensitive product brand matching works cleanly
+  const customProduct = {
+    ...INITIAL_PRODUCTS[0],
+    id: 'prod-mai-dubai',
+    variations: [
+      {
+        ...INITIAL_PRODUCTS[0].variations[0],
+        id: 'var-mai-1',
+        brand: 'mai dubai',
+      },
+    ],
+  };
+  const filtered = filterAndSortProducts([customProduct], {
+    category: 'water',
+    brand: 'Mai Dubai',
+  });
+  assert.equal(filtered.length, 1);
 });

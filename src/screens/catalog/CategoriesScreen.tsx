@@ -29,11 +29,7 @@ import {
   CategoryBrandsGrid,
 } from '../../components/BrandLogoGrid';
 import { useApp } from '../../context/AppContext';
-import {
-  BRANDS_BY_CATEGORY,
-  CategoryBrandMeta,
-  SUBCATEGORIES_BY_CATEGORY,
-} from '../../data/catalog';
+import { SUBCATEGORIES_BY_CATEGORY } from '../../data/catalog';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { TranslationKey } from '../../i18n/translations';
@@ -47,6 +43,7 @@ import {
 } from '../../types';
 import {
   filterAndSortProducts,
+  getBrandsForCategory,
   ProductSortOption,
 } from '../../utils/orderLogic';
 
@@ -67,7 +64,14 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
   const { language, t, getSubCategoryLabel } = useLanguage();
   const insets = useSafeAreaInsets();
-  const { categories, waterVolumeCategories, products, wishlist, addRecentSearch } = useApp();
+  const {
+    categories,
+    brands,
+    waterVolumeCategories,
+    products,
+    wishlist,
+    addRecentSearch,
+  } = useApp();
   const { refreshControl } = usePullToRefresh();
 
   const [category, setCategory] = useState<ProductCategory | 'all'>(
@@ -124,12 +128,28 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
   ]);
 
   const availableBrands = useMemo(() => {
-    const set = new Set<string>();
+    const map = new Map<string, string>();
+    brands
+      .filter(
+        (b) =>
+          b.active !== false &&
+          (category === 'all' || b.category === category),
+      )
+      .forEach((b) => {
+        const key = b.id.trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, b.id);
+      });
     products
       .filter((p) => category === 'all' || p.category === category)
-      .forEach((p) => p.variations.forEach((v) => set.add(v.brand)));
-    return ['all', ...Array.from(set)];
-  }, [products, category]);
+      .forEach((p) =>
+        p.variations.forEach((v) => {
+          const clean = v.brand.trim();
+          const key = clean.toLowerCase();
+          if (clean && !map.has(key)) map.set(key, clean);
+        }),
+      );
+    return ['all', ...Array.from(map.values())];
+  }, [brands, products, category]);
 
   const subCategories = useMemo(() => {
     type SubChipItem = {
@@ -153,39 +173,19 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
       });
   }, [category]);
 
-  const categoryBrands = useMemo(() => {
-    if (category === 'all') return undefined;
-    const preset = BRANDS_BY_CATEGORY[category];
-    if (!preset) return undefined;
-    const merged: CategoryBrandMeta[] = [...preset];
-    const known = new Set(preset.map((b) => b.id.toLowerCase()));
-    products
-      .filter((p) => p.category === category)
-      .forEach((p) =>
-        p.variations.forEach((v) => {
-          const bName = v.brand.trim();
-          if (bName && !known.has(bName.toLowerCase())) {
-            known.add(bName.toLowerCase());
-            merged.push({
-              id: bName,
-              category,
-              enName: bName,
-              arName: bName,
-              subtitleEn: category === 'water' ? 'Pure Bottled Water' : 'Cold Beverages',
-              subtitleAr: category === 'water' ? 'مياه شرب نقية' : 'مشروبات باردة',
-              accentColor: '#0284C7',
-            });
-          }
-        }),
-      );
-    return merged;
-  }, [category, products]);
+  const categoryBrands = useMemo(
+    () => getBrandsForCategory(category, brands, products),
+    [brands, category, products],
+  );
 
   const brandWaterVolumes = useMemo(() => {
     if (category !== 'water' || selectedBrand === 'all') return [];
+    const targetBrand = selectedBrand.trim().toLowerCase();
     return waterVolumeCategories
       .filter(
-        (v) => v.active && (!v.brandId || v.brandId === selectedBrand),
+        (v) =>
+          v.active &&
+          (!v.brandId || v.brandId.trim().toLowerCase() === targetBrand),
       )
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [category, selectedBrand, waterVolumeCategories]);
@@ -202,23 +202,31 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
     !showAllInCategory &&
     query.trim().length === 0;
 
-  const selectedCategoryBrand = useMemo(
-    () => categoryBrands?.find((b) => b.id === selectedBrand) ?? null,
-    [categoryBrands, selectedBrand],
-  );
+  const selectedCategoryBrand = useMemo(() => {
+    const target = selectedBrand.trim().toLowerCase();
+    return (
+      categoryBrands?.find((b) => b.id.trim().toLowerCase() === target) ?? null
+    );
+  }, [categoryBrands, selectedBrand]);
 
   const brandsTitleKey: TranslationKey =
-    category === 'soft_drinks'
-      ? 'cat.softDrinkBrandsTitle'
-      : 'cat.waterBrandsTitle';
+    category === 'water'
+      ? 'cat.waterBrandsTitle'
+      : category === 'soft_drinks'
+        ? 'cat.softDrinkBrandsTitle'
+        : 'cat.categoryBrandsTitle';
   const brandsSubKey: TranslationKey =
-    category === 'soft_drinks'
-      ? 'cat.softDrinkBrandsSub'
-      : 'cat.waterBrandsSub';
+    category === 'water'
+      ? 'cat.waterBrandsSub'
+      : category === 'soft_drinks'
+        ? 'cat.softDrinkBrandsSub'
+        : 'cat.categoryBrandsSub';
   const viewAllKey: TranslationKey =
-    category === 'soft_drinks'
-      ? 'cat.viewAllSoftDrinks'
-      : 'cat.viewAllWater';
+    category === 'water'
+      ? 'cat.viewAllWater'
+      : category === 'soft_drinks'
+        ? 'cat.viewAllSoftDrinks'
+        : 'cat.viewAllCategory';
 
   const filteredProducts = useMemo(
     () =>
@@ -415,7 +423,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                 triggerLayoutEase();
                 if (
                   category === cat &&
-                  BRANDS_BY_CATEGORY[cat] &&
+                  Boolean(categoryBrands && categoryBrands.length > 0) &&
                   (selectedBrand !== 'all' || showAllInCategory)
                 ) {
                   setSelectedBrand('all');
@@ -445,7 +453,11 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
                 ]}
               >
                 <View style={styles.selectedBrandLogoBox}>
-                  <BrandArtwork brandId={selectedCategoryBrand.id} />
+                  <BrandArtwork
+                    brandId={selectedCategoryBrand.id}
+                    imageUrl={selectedCategoryBrand.imageUrl}
+                    accentColor={selectedCategoryBrand.accentColor}
+                  />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text

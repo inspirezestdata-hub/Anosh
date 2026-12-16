@@ -302,6 +302,7 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
               navigation.navigate('MainTabs', { screen: 'HomeTab' })
             }
           />
+          {/* Temporarily commented out: customer cancel option
           {canCancel ? (
             <AnoshButton
               label={t('tracking.cancelOrder')}
@@ -311,10 +312,12 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
               onPress={() => setCancelModalOpen(true)}
             />
           ) : null}
+          */}
         </View>
         </RevealView>
       </ScrollView>
 
+      {/* Temporarily commented out: customer cancel confirmation modal
       <ConfirmModal
         visible={cancelModalOpen}
         title={t('tracking.cancelTitle')}
@@ -336,6 +339,7 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
           }
         }}
       />
+      */}
     </SafeScreen>
   );
 };

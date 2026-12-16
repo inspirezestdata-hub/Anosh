@@ -178,7 +178,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({
     (status: OrderStatus, englishFallback: string) => {
       if (language !== 'ar') return englishFallback;
       const statusMap: Record<OrderStatus, TranslationKey> = {
-        pending: 'orders.status.pending',
+        pending: 'orders.status.accepted',
         accepted: 'orders.status.accepted',
         rejected: 'orders.status.rejected',
         processing: 'orders.status.processing',
