@@ -68,13 +68,13 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const [areaLocality, setAreaLocality] = useState(
     editingAddress
       ? ''
-      : defaultAddress?.buildingStreet ?? 'Al Olaya District',
+      : defaultAddress?.buildingStreet ?? 'East Riffa',
   );
   const [city, setCity] = useState(
-    editingAddress?.city ?? defaultAddress?.city ?? 'Riyadh',
+    editingAddress?.city ?? defaultAddress?.city ?? 'Riffa',
   );
   const [postalCode, setPostalCode] = useState(
-    editingAddress?.postalCode ?? defaultAddress?.postalCode ?? '12211',
+    editingAddress?.postalCode ?? defaultAddress?.postalCode ?? '905',
   );
   const [editingLocality, setEditingLocality] = useState(false);
 
@@ -191,7 +191,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
       validateRequired(houseNumber, 'House / Flat Number') ||
       validateRequired(floorNumber, 'Floor Number') ||
       validateRequired(city, 'City') ||
-      validateRequired(postalCode, 'Postal code') ||
+      validateRequired(postalCode, 'Block / Postal code') ||
       validateRequired(resolvedRecipientName, 'Receiver name') ||
       validatePhone(resolvedPhone) ||
       validateRequired(saveAs, 'Save address as');
@@ -498,7 +498,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
                 <TextInput
                   value={areaLocality}
                   onChangeText={setAreaLocality}
-                  placeholder="Area / Neighborhood"
+                  placeholder="Area / Neighborhood (e.g. East Riffa, Seef)"
                   placeholderTextColor={colors.textTertiary}
                   style={[
                     styles.outlinedInput,
@@ -513,7 +513,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
                   <TextInput
                     value={city}
                     onChangeText={setCity}
-                    placeholder="City *"
+                    placeholder="City * (e.g. Riffa, Manama)"
                     placeholderTextColor={colors.textTertiary}
                     style={[
                       styles.outlinedInput,
@@ -528,7 +528,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
                   <TextInput
                     value={postalCode}
                     onChangeText={setPostalCode}
-                    placeholder="Postal Code *"
+                    placeholder="Block / Postal Code * (e.g. 905)"
                     keyboardType="number-pad"
                     placeholderTextColor={colors.textTertiary}
                     style={[
@@ -619,7 +619,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
                 <TextInput
                   value={phone}
                   onChangeText={setPhone}
-                  placeholder="Phone Number *"
+                  placeholder="Phone Number * (+973 3XXX XXXX)"
                   keyboardType="phone-pad"
                   placeholderTextColor={colors.textTertiary}
                   style={[

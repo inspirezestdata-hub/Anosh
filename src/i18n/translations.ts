@@ -59,6 +59,9 @@ export const EN_STRINGS = {
 
   // Login / Auth
   'auth.help': 'Help',
+  'auth.supportTitle': 'Anosh Customer Support',
+  'auth.supportMessage':
+    'Need help signing in, creating an account, or recovering a lost email?\n\nEmail: {{email}}\nCall & WhatsApp: +973 {{phone}}',
   'auth.demoTitle': 'Anosh Demo & Help',
   'auth.demoMessage': 'Demo credentials:\nEmail: {{email}}\nPassword: {{password}}\n\nOr tap Instant Demo to preview immediately.',
   'auth.gotIt': 'Got It',
@@ -301,6 +304,18 @@ export const EN_STRINGS = {
   'profile.updatePasswordCta': 'Update Password',
   'profile.darkMode': 'Dark Mode',
   'profile.darkModeSub': 'Deep slate ocean appearance',
+  'profile.privacyPolicy': 'Privacy Policy',
+  'profile.privacyPolicySub': 'Data usage & account deletion policy',
+  'profile.deleteAccount': 'Delete Account',
+  'profile.deleteAccountSub': 'Permanently erase your account & saved data',
+  'deleteAccount.title': 'Delete Account Permanently?',
+  'deleteAccount.warning':
+    'This permanently deletes your Anosh login, profile, saved addresses, uploaded delivery photos, cart, wishlist, and notifications. Personal details on past order ledgers are scrubbed and cannot be recovered.',
+  'deleteAccount.passwordLabel': 'Confirm Password *',
+  'deleteAccount.passwordPlaceholder': 'Enter your current password',
+  'deleteAccount.confirmBtn': 'Delete Account',
+  'deleteAccount.errorRequired': 'Enter your password to confirm deletion.',
+  'editProfile.dangerTitle': 'Account & Privacy',
   'profile.logout': 'Secure Logout',
   'profile.logoutTitle': 'Sign Out of Anosh?',
   'profile.logoutMsg': 'You will be signed out securely. Your saved addresses, wishlist, and order history stay safely stored.',
@@ -392,6 +407,9 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
 
   // Login / Auth
   'auth.help': 'مساعدة',
+  'auth.supportTitle': 'دعم عملاء أنوش',
+  'auth.supportMessage':
+    'هل تحتاج مساعدة في تسجيل الدخول أو إنشاء حساب أو استعادة بريد مفقود؟\n\nالبريد الإلكتروني: {{email}}\nاتصال وواتساب: +973 {{phone}}',
   'auth.demoTitle': 'حساب أنوش التجريبي',
   'auth.demoMessage': 'بيانات الدخول التجريبية:\nالبريد: {{email}}\nكلمة المرور: {{password}}\n\nأو اضغط دخول تجريبي فوري للمعاينة.',
   'auth.gotIt': 'حسناً',
@@ -634,6 +652,18 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'profile.updatePasswordCta': 'تحديث كلمة المرور',
   'profile.darkMode': 'الوضع الداكن',
   'profile.darkModeSub': 'مظهر داكن مريح للعين',
+  'profile.privacyPolicy': 'سياسة الخصوصية',
+  'profile.privacyPolicySub': 'سياسة البيانات وحذف الحساب',
+  'profile.deleteAccount': 'حذف الحساب',
+  'profile.deleteAccountSub': 'حذف حسابك وجميع بياناتك المحفوظة نهائياً',
+  'deleteAccount.title': 'حذف الحساب نهائياً؟',
+  'deleteAccount.warning':
+    'سيتم حذف حساب تسجيل الدخول وملفك الشخصي وعناوين التوصيل والصور المرفوعة والسلة والمفضلة والإشعارات بشكل دائم، كما ستتم إزالة بياناتك الشخصية من الطلبات السابقة ولا يمكن التراجع عن ذلك.',
+  'deleteAccount.passwordLabel': 'تأكيد كلمة المرور *',
+  'deleteAccount.passwordPlaceholder': 'أدخل كلمة المرور الحالية',
+  'deleteAccount.confirmBtn': 'حذف الحساب',
+  'deleteAccount.errorRequired': 'أدخل كلمة المرور لتأكيد الحذف.',
+  'editProfile.dangerTitle': 'الحساب والخصوصية',
   'profile.logout': 'تسجيل الخروج الآمن',
   'profile.logoutTitle': 'تسجيل الخروج من أنوش؟',
   'profile.logoutMsg': 'سيتم تسجيل خروجك بأمان، وستبقى عناوينك ومفضلتك وسجل طلباتك محفوظة.',

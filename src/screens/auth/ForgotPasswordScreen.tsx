@@ -136,7 +136,7 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => 
               <>
                 <AnoshInput
                   label="Registered Email"
-                  placeholder="alex@anosh.app"
+                  placeholder="name@example.com"
                   icon="mail-outline"
                   keyboardType="email-address"
                   autoCapitalize="none"

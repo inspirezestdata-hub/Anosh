@@ -45,6 +45,7 @@ import {
   MIN_ORDER_AMOUNT,
   normalizePhoneDigits,
   omitUndefined,
+  PRIVACY_POLICY_URL,
   STANDARD_DELIVERY_FEE,
   validateEmail,
   validatePassword,
@@ -436,6 +437,10 @@ test('omitUndefined strips optional undefined address fields before Firestore wr
   assert.equal(formatStoreTelUrl('+971 50 123 4567'), 'tel:+971501234567');
   assert.equal(formatStoreWhatsAppDigits('39255091'), '97339255091');
   assert.equal(formatStoreWhatsAppDigits('00973 3600 1234'), '97336001234');
+  assert.equal(
+    PRIVACY_POLICY_URL,
+    'https://anosh-trading-bh.web.app/privacy-policy',
+  );
 });
 
 test('sanitizeStoreBrandList & getBrandsForCategory preserve uploaded brand photos, order, and visibility', () => {

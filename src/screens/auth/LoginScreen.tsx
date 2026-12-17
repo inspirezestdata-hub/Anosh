@@ -41,6 +41,7 @@ import {
 } from '../../utils/validation';
 
 const LOGIN_WATER_VIDEO = require('../../../assets/videos/login-water.mp4');
+const SHOW_DEMO_AUTH = process.env.EXPO_PUBLIC_ENABLE_DEMO_AUTH === 'true';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 type AuthMode = 'login' | 'signup' | 'reset';
@@ -145,6 +146,7 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
     loginDemoUser,
     requestPasswordReset,
     submitAccountRecoveryRequest,
+    openPrivacyPolicy,
   } = useApp();
   const { refreshControl } = usePullToRefresh();
 
@@ -772,26 +774,30 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
                 </View>
               ) : null}
 
-              {/* Quick Demo & Secondary Navigation Row */}
+              {/* Secondary Navigation Row */}
               <View style={styles.utilityRow}>
-                <Pressable
-                  onPress={loginDemoUser}
-                  hitSlop={HIT_SLOP}
-                  style={styles.utilityBtn}
-                >
-                  <Ionicons
-                    name="flash"
-                    size={13}
-                    color={colors.cyanSoft}
-                  />
-                  <Text
-                    style={[styles.utilityHighlight, { color: colors.cyanSoft }]}
-                  >
-                    {t('auth.instantDemo')}
-                  </Text>
-                </Pressable>
+                {SHOW_DEMO_AUTH ? (
+                  <>
+                    <Pressable
+                      onPress={loginDemoUser}
+                      hitSlop={HIT_SLOP}
+                      style={styles.utilityBtn}
+                    >
+                      <Ionicons
+                        name="flash"
+                        size={13}
+                        color={colors.cyanSoft}
+                      />
+                      <Text
+                        style={[styles.utilityHighlight, { color: colors.cyanSoft }]}
+                      >
+                        {t('auth.instantDemo')}
+                      </Text>
+                    </Pressable>
 
-                <Text style={styles.utilityDot}>•</Text>
+                    <Text style={styles.utilityDot}>•</Text>
+                  </>
+                ) : null}
 
                 <Pressable
                   onPress={() =>
@@ -804,6 +810,20 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
                     {mode === 'reset' ? t('auth.backToLogin') : t('auth.resetTab')}
                   </Text>
                 </Pressable>
+
+                <Text style={styles.utilityDot}>•</Text>
+
+                <Pressable
+                  onPress={() => {
+                    void openPrivacyPolicy();
+                  }}
+                  hitSlop={HIT_SLOP}
+                  style={styles.utilityBtn}
+                >
+                  <Text style={styles.utilityText}>
+                    {t('profile.privacyPolicy')}
+                  </Text>
+                </Pressable>
               </View>
               </RevealView>
             </View>
@@ -813,16 +833,32 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
 
       <ConfirmModal
         visible={helpOpen}
-        title={t('auth.demoTitle')}
-        message={t('auth.demoMessage', {
-          email: 'alex@anosh.app',
-          password: 'Anosh123',
-        })}
-        confirmLabel={t('auth.gotIt')}
+        title={SHOW_DEMO_AUTH ? t('auth.demoTitle') : t('auth.supportTitle')}
+        message={
+          SHOW_DEMO_AUTH
+            ? t('auth.demoMessage', {
+                email: 'alex@anosh.app',
+                password: 'Anosh123',
+              })
+            : t('auth.supportMessage', {
+                phone: storeContact.whatsappNumber,
+                email: 'anoshtrading@gmail.com',
+              })
+        }
+        confirmLabel={
+          SHOW_DEMO_AUTH
+            ? t('auth.gotIt')
+            : t('auth.whatsappSupport', { phone: storeContact.whatsappNumber })
+        }
         cancelLabel={t('common.close')}
         tone="blue"
-        icon="water-outline"
-        onConfirm={() => setHelpOpen(false)}
+        icon={SHOW_DEMO_AUTH ? 'water-outline' : 'help-buoy-outline'}
+        onConfirm={() => {
+          setHelpOpen(false);
+          if (!SHOW_DEMO_AUTH) {
+            openSupportWhatsApp();
+          }
+        }}
         onCancel={() => setHelpOpen(false)}
       />
     </View>

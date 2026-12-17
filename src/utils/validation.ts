@@ -5,6 +5,8 @@ export const FAST_DELIVERY_FEE = 2;
 export const FIRST_ORDER_DISCOUNT = 1;
 export const DEFAULT_STORE_CALL_NUMBER = '39255091';
 export const DEFAULT_STORE_WHATSAPP_NUMBER = '39255091';
+export const PRIVACY_POLICY_URL =
+  'https://anosh-trading-bh.web.app/privacy-policy';
 
 /**
  * Formats a Bahrain local or international phone string into a `tel:` URI.

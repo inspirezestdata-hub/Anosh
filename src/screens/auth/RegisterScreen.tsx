@@ -137,7 +137,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
 
             <AnoshInput
               label="Full Name"
-              placeholder="Alex Morgan"
+              placeholder="Ali Hasan"
               icon="person-outline"
               value={fullName}
               onChangeText={(v) => {
@@ -164,7 +164,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
 
             <AnoshInput
               label="Mobile Phone"
-              placeholder="+1 555 234 5678"
+              placeholder="+973 3XXX XXXX"
               icon="call-outline"
               keyboardType="phone-pad"
               value={phone}

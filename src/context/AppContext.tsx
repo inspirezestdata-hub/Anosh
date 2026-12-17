@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createUserWithEmailAndPassword,
@@ -91,6 +92,7 @@ import {
   DEFAULT_STORE_CALL_NUMBER,
   DEFAULT_STORE_WHATSAPP_NUMBER,
   omitUndefined,
+  PRIVACY_POLICY_URL,
 } from '../utils/validation';
 
 const RECENT_SEARCHES_KEY = '@anosh/recent_searches_v1';
@@ -177,6 +179,8 @@ interface AppContextValue {
     currentPassword: string;
     newPassword: string;
   }) => Promise<ActionResult>;
+  deleteAccount: (password: string) => Promise<ActionResult>;
+  openPrivacyPolicy: () => Promise<void>;
 
   // Addresses
   addAddress: (
@@ -1372,6 +1376,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [fbUser, showToast],
   );
 
+  const deleteAccount = useCallback(
+    async (password: string): Promise<ActionResult> => {
+      if (!fbUser || !fbUser.email) {
+        return { ok: false, error: 'Sign in required before deleting account.' };
+      }
+      if (!password.trim()) {
+        return {
+          ok: false,
+          error: 'Enter your current password to confirm account deletion.',
+        };
+      }
+      try {
+        const credential = EmailAuthProvider.credential(fbUser.email, password);
+        await reauthenticateWithCredential(fbUser, credential);
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (
+          code.includes('auth/wrong-password') ||
+          code.includes('auth/invalid-credential')
+        ) {
+          return {
+            ok: false,
+            error: 'Incorrect password. Please verify your password and try again.',
+          };
+        }
+        return {
+          ok: false,
+          error: formatFirebaseError(err, 'Could not verify your password.'),
+        };
+      }
+
+      try {
+        const fn = callFunction<Record<string, never>, { ok: boolean }>(
+          'deleteUserAccount',
+        );
+        await fn({});
+
+        pushSyncedUidRef.current = null;
+        notifInitForUidRef.current = null;
+        seenNotifIdsRef.current = new Set();
+        registeredTokensRef.current = { fcmToken: null, expoToken: null };
+        void syncAppNotificationBadge(0);
+        setAddresses([]);
+        setCart([]);
+        setWishlist([]);
+        setOrders([]);
+        setNotifications([]);
+        setCurrentUser(null);
+        await signOut(firebaseAuth).catch(() => {});
+        showToast(
+          'Account Deleted',
+          'Your account and personal data have been permanently deleted.',
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatFirebaseError(
+            err,
+            'Could not delete account right now. Please try again.',
+          ),
+        };
+      }
+    },
+    [fbUser, showToast],
+  );
+
+  const openPrivacyPolicy = useCallback(async () => {
+    try {
+      await Linking.openURL(PRIVACY_POLICY_URL);
+    } catch {
+      showToast('Privacy Policy', PRIVACY_POLICY_URL, 'blue');
+    }
+  }, [showToast]);
+
   const uploadLocalPhotoIfNeeded = useCallback(
     async (uid: string, addrId: string, photoUri?: string): Promise<string | undefined> => {
       if (!photoUri) return undefined;
@@ -1992,6 +2074,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     logout,
     updateProfile,
     changePassword,
+    deleteAccount,
+    openPrivacyPolicy,
     addAddress,
     updateAddress,
     deleteAddress,

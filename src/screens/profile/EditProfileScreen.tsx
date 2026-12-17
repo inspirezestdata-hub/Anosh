@@ -13,8 +13,10 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
+import { DeleteAccountModal } from '../../components/DeleteAccountModal';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
@@ -29,8 +31,11 @@ type Props = NativeStackScreenProps<RootStackParamList, 'EditProfile'>;
 
 export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
-  const { currentUser, updateProfile, changePassword } = useApp();
+  const { t } = useLanguage();
+  const { currentUser, updateProfile, changePassword, openPrivacyPolicy } =
+    useApp();
   const { refreshControl } = usePullToRefresh();
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   const [fullName, setFullName] = useState(currentUser?.fullName ?? '');
   const [email, setEmail] = useState(currentUser?.email ?? '');
@@ -275,7 +280,7 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
                   setFormError(null);
                 }}
                 keyboardType="phone-pad"
-                placeholder="+966 5X XXX XXXX"
+                placeholder="+973 3XXX XXXX"
                 placeholderTextColor={colors.textTertiary}
                 style={[styles.notchedInput, { color: colors.textPrimary }]}
               />
@@ -495,6 +500,100 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
             ) : null}
           </View>
           </RevealView>
+
+          {/* Section 4: Account & Privacy */}
+          <RevealView delay={70} distance={14}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+              {t('editProfile.dangerTitle')}
+            </Text>
+            <View
+              style={[
+                styles.sectionCard,
+                SHADOWS.card,
+                { backgroundColor: colors.surface, gap: 4 },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  void openPrivacyPolicy();
+                }}
+                style={[styles.actionListRow, { borderBottomColor: colors.border }]}
+              >
+                <View
+                  style={[
+                    styles.actionIconBox,
+                    { backgroundColor: colors.surfaceBlueTint },
+                  ]}
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={19}
+                    color={colors.primaryDark}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[styles.actionRowTitle, { color: colors.textPrimary }]}
+                  >
+                    {t('profile.privacyPolicy')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.actionRowSub,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('profile.privacyPolicySub')}
+                  </Text>
+                </View>
+                <Ionicons
+                  name="open-outline"
+                  size={17}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setDeleteModalOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={t('profile.deleteAccount')}
+                style={[styles.actionListRow, { borderBottomWidth: 0 }]}
+              >
+                <View
+                  style={[
+                    styles.actionIconBox,
+                    { backgroundColor: colors.dangerSoft },
+                  ]}
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={19}
+                    color={colors.danger}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[styles.actionRowTitle, { color: colors.danger }]}
+                  >
+                    {t('profile.deleteAccount')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.actionRowSub,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('profile.deleteAccountSub')}
+                  </Text>
+                </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color={colors.danger}
+                />
+              </Pressable>
+            </View>
+          </RevealView>
         </ScrollView>
 
         {/* Bottom Sticky Save Changes Button */}
@@ -528,6 +627,11 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
         </RevealView>
       </KeyboardAvoidingView>
+
+      <DeleteAccountModal
+        visible={deleteModalOpen}
+        onClose={() => setDeleteModalOpen(false)}
+      />
     </SafeScreen>
   );
 };
@@ -700,5 +804,28 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontFamily: FONTS.displayBold,
     fontSize: 15.5,
+  },
+  actionListRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  actionIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: RADII.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionRowTitle: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 14.5,
+  },
+  actionRowSub: {
+    fontFamily: FONTS.body,
+    fontSize: 12.5,
+    marginTop: 1,
   },
 });

@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
+import { getStorage } from 'firebase-admin/storage';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2/options';
 import {
@@ -18,6 +19,7 @@ setGlobalOptions({ region: 'europe-west1', maxInstances: 10 });
 const db = getFirestore();
 const adminAuth = getAuth();
 const adminMessaging = getMessaging();
+const STORAGE_BUCKET = 'anosh-trading-bh.firebasestorage.app';
 
 interface PushPayload {
   title: string;
@@ -1483,5 +1485,129 @@ export const adminSendNotification = onCall(
       recipientCount,
       pushedCount,
     };
+  },
+);
+
+/**
+ * Customer-initiated permanent account deletion.
+ * Anonymizes PII on historical orders, removes recovery tickets and Storage photos,
+ * recursively deletes `users/{uid}` and subcollections, and deletes Firebase Auth user.
+ */
+export const deleteUserAccount = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Sign in required.');
+    }
+
+    const uid = request.auth.uid;
+    const tokenEmail = String(request.auth.token.email ?? '')
+      .trim()
+      .toLowerCase();
+    const userRef = db.collection('users').doc(uid);
+    const userSnap = await userRef.get();
+    const userData = userSnap.data() as Record<string, unknown> | undefined;
+    const userRole = String(userData?.role ?? '');
+
+    if (
+      userRole === 'admin' ||
+      request.auth.token.admin === true ||
+      request.auth.token.role === 'admin' ||
+      ALLOWED_BOOTSTRAP_ADMIN_EMAILS.has(tokenEmail)
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Store administrator accounts cannot be deleted inside the customer app.',
+      );
+    }
+
+    const iso = new Date().toISOString();
+
+    // Scrub PII from order records while retaining non-personal accounting totals
+    const [ordersByUserIdSnap, ordersByCustomerIdSnap] = await Promise.all([
+      db.collection('orders').where('userId', '==', uid).get(),
+      db.collection('orders').where('customerId', '==', uid).get(),
+    ]);
+    const orderDocsMap = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    ordersByUserIdSnap.docs.forEach((d) => orderDocsMap.set(d.id, d));
+    ordersByCustomerIdSnap.docs.forEach((d) => orderDocsMap.set(d.id, d));
+    const uniqueOrderDocs = Array.from(orderDocsMap.values());
+
+    for (let i = 0; i < uniqueOrderDocs.length; i += 350) {
+      const batch = db.batch();
+      for (const ordDoc of uniqueOrderDocs.slice(i, i + 350)) {
+        const ordData = ordDoc.data() as Record<string, unknown>;
+        const addrObj = ordData.address as Record<string, unknown> | undefined;
+        const cityVal = String(ordData.city ?? addrObj?.city ?? 'Bahrain');
+        batch.update(ordDoc.ref, {
+          userId: 'deleted_user',
+          customerId: 'deleted_user',
+          customerName: 'Deleted User',
+          customerEmail: '',
+          customerPhone: '',
+          deliveryNotes: null,
+          addressLine: 'Removed upon account deletion',
+          address: {
+            id: 'redacted',
+            userId: 'deleted_user',
+            label: 'Other',
+            recipientName: 'Deleted User',
+            phone: '',
+            street: 'Removed upon account deletion',
+            city: cityVal,
+            postalCode: '',
+            isDefault: false,
+          },
+          accountDeletedAt: iso,
+          updatedAt: iso,
+        });
+      }
+      await batch.commit();
+    }
+
+    // Delete any account recovery requests linked to this account
+    const recMap = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    const recByUidSnap = await db
+      .collection('recoveryRequests')
+      .where('matchedUserId', '==', uid)
+      .get();
+    recByUidSnap.docs.forEach((d) => recMap.set(d.id, d));
+    if (tokenEmail) {
+      const recByEmailSnap = await db
+        .collection('recoveryRequests')
+        .where('matchedEmail', '==', tokenEmail)
+        .get();
+      recByEmailSnap.docs.forEach((d) => recMap.set(d.id, d));
+    }
+    const recDocs = Array.from(recMap.values());
+    for (let i = 0; i < recDocs.length; i += 350) {
+      const batch = db.batch();
+      recDocs.slice(i, i + 350).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    // Remove uploaded delivery door/building photos from Cloud Storage
+    await getStorage()
+      .bucket(STORAGE_BUCKET)
+      .deleteFiles({ prefix: `delivery-photos/${uid}/` })
+      .catch(() => {});
+
+    // Recursively delete user document and subcollections (addresses, cart, wishlist, notifications)
+    await db.recursiveDelete(userRef);
+
+    // Delete Firebase Authentication user record
+    try {
+      await adminAuth.deleteUser(uid);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code !== 'auth/user-not-found') {
+        throw err;
+      }
+    }
+
+    return { ok: true, deletedAt: iso };
   },
 );

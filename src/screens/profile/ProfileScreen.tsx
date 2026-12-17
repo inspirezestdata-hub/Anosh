@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { DeleteAccountModal } from '../../components/DeleteAccountModal';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { getGlassTabClearance } from '../../components/LiquidGlassTabBar';
 import {
@@ -61,9 +62,11 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     deleteAddress,
     setDefaultAddress,
     logout,
+    openPrivacyPolicy,
   } = useApp();
 
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [deleteAccountModalOpen, setDeleteAccountModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeliveryAddress | null>(null);
   const [expandedAddressId, setExpandedAddressId] = useState<string | null>(
     null,
@@ -684,7 +687,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             />
           </Pressable>
 
-          <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
+          <View style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}>
             <View
               style={[
                 styles.settingIconBox,
@@ -715,6 +718,74 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               accessibilityLabel={t('profile.darkMode')}
             />
           </View>
+
+          <Pressable
+            onPress={() => {
+              void openPrivacyPolicy();
+            }}
+            style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
+          >
+            <View
+              style={[
+                styles.settingIconBox,
+                { backgroundColor: colors.surfaceBlueTint },
+              ]}
+            >
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={20}
+                color={colors.primaryDark}
+              />
+            </View>
+            <View style={styles.settingBody}>
+              <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>
+                {t('profile.privacyPolicy')}
+              </Text>
+              <Text
+                style={[styles.settingSub, { color: colors.textSecondary }]}
+              >
+                {t('profile.privacyPolicySub')}
+              </Text>
+            </View>
+            <Ionicons
+              name="open-outline"
+              size={18}
+              color={colors.textSecondary}
+            />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setDeleteAccountModalOpen(true)}
+            style={[styles.settingRow, { borderBottomWidth: 0 }]}
+          >
+            <View
+              style={[
+                styles.settingIconBox,
+                { backgroundColor: colors.dangerSoft },
+              ]}
+            >
+              <Ionicons
+                name="trash-outline"
+                size={20}
+                color={colors.danger}
+              />
+            </View>
+            <View style={styles.settingBody}>
+              <Text style={[styles.settingTitle, { color: colors.danger }]}>
+                {t('profile.deleteAccount')}
+              </Text>
+              <Text
+                style={[styles.settingSub, { color: colors.textSecondary }]}
+              >
+                {t('profile.deleteAccountSub')}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.danger}
+            />
+          </Pressable>
         </View>
 
         {/* Anosh Trading Store & Contact Details */}
@@ -949,6 +1020,11 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           setDeleteTarget(null);
         }}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <DeleteAccountModal
+        visible={deleteAccountModalOpen}
+        onClose={() => setDeleteAccountModalOpen(false)}
       />
     </SafeScreen>
   );
