@@ -33,6 +33,7 @@ import { SUBCATEGORIES_BY_CATEGORY } from '../../data/catalog';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { TranslationKey } from '../../i18n/translations';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import {
@@ -63,6 +64,7 @@ const SORT_OPTIONS: { id: ProductSortOption; labelKey: TranslationKey }[] = [
 export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
   const { language, t, getSubCategoryLabel } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
     categories,
@@ -333,7 +335,14 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
             />
           </Pressable>
           <Pressable
-            onPress={() => navigation.navigate('Wishlist')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Wishlist'), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+                redirectTo: { screen: 'Wishlist' },
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel="Wishlist"

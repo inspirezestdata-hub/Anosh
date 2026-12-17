@@ -14,6 +14,7 @@ import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshInput } from '../../components/AnoshInput';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
 import { RiyalPrice } from '../../components/RiyalPrice';
 import { useApp } from '../../context/AppContext';
@@ -65,6 +66,13 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
   const [summaryExpanded, setSummaryExpanded] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const { refreshControl } = usePullToRefresh();
+
+  useEffect(() => {
+    if (!currentUser) return;
+    setCustomerName((prev) => (prev.trim() ? prev : currentUser.fullName));
+    setCustomerPhone((prev) => (prev.trim() ? prev : currentUser.phone));
+    setCustomerEmail((prev) => (prev.trim() ? prev : currentUser.email));
+  }, [currentUser]);
 
   useEffect(() => {
     if (!selectedAddressId && defaultAddress) {
@@ -197,7 +205,22 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
         </View>
       </View>
 
-      {cart.length === 0 ? (
+      {!currentUser ? (
+        <ScrollView
+          style={{ flex: 1, backgroundColor: colors.canvas }}
+          contentContainerStyle={styles.emptyWrap}
+          alwaysBounceVertical
+          refreshControl={refreshControl}
+        >
+          <GuestAuthCard
+            icon="bag-check-outline"
+            title={t('guest.checkoutTitle')}
+            message={t('guest.checkoutMsg')}
+            redirectTo={{ screen: 'Checkout' }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        </ScrollView>
+      ) : cart.length === 0 ? (
         <ScrollView
           style={{ flex: 1, backgroundColor: colors.canvas }}
           contentContainerStyle={styles.emptyWrap}

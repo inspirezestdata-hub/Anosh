@@ -99,9 +99,11 @@ export const EN_STRINGS = {
   'auth.confirmPassword': 'Confirm Password',
   'auth.createAccount': 'Create Anosh Account',
   'auth.alreadyHaveAccount': 'Already have an account? Sign In',
+  'auth.continueGuest': 'Browse Store',
 
   // Home Screen
   'home.hello': 'Hello, {{name}}',
+  'home.helloGuest': 'Welcome to Anosh',
   'home.freeDeliverySub': 'Free delivery within 12 hours on orders over BD 7',
   'home.setLocation': 'Set delivery location',
   'home.delivery24h': 'Delivery within 12 hours',
@@ -344,6 +346,35 @@ export const EN_STRINGS = {
   'addresses.saveAddress': 'Save Address',
   'editProfile.title': 'Edit Profile',
   'editProfile.saveChanges': 'Save Changes',
+
+  // Guest Browsing & Auth Prompts
+  'guest.signInCta': 'Sign In',
+  'guest.createAccountCta': 'Create Account',
+  'guest.continueBrowsing': 'Continue Browsing',
+  'guest.checkoutTitle': 'Sign In to Checkout',
+  'guest.checkoutMsg':
+    'Sign in or create a free Anosh account to choose your delivery address and place your order.',
+  'guest.checkoutReason': 'Sign in or create an account to complete your order',
+  'guest.checkoutHint':
+    'You will be prompted to sign in before placing your order.',
+  'guest.ordersTitle': 'Sign In to Track Orders',
+  'guest.ordersMsg':
+    'Sign in or create an account to view active deliveries, live status updates, and past orders.',
+  'guest.profileTitle': 'Guest Shopper',
+  'guest.profileMsg':
+    'Sign in or create an account to manage delivery addresses, saved favourites, and order alerts.',
+  'guest.wishlistTitle': 'Sign In for Wishlist',
+  'guest.wishlistMsg':
+    'Sign in or create an account to save favourite products across devices for one-tap reordering.',
+  'guest.notificationsTitle': 'Sign In for Order Alerts',
+  'guest.notificationsMsg':
+    'Sign in or create an account to receive live order confirmations and delivery alerts.',
+  'guest.addressTitle': 'Sign In for Addresses',
+  'guest.addressMsg':
+    'Sign in or create an account to save and select your Bahrain delivery locations.',
+  'guest.accountRequiredTitle': 'Account Required',
+  'guest.accountRequiredMsg':
+    'Sign in or create a free Anosh account to continue.',
 } as const;
 
 export type TranslationKey = keyof typeof EN_STRINGS;
@@ -447,9 +478,11 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'auth.confirmPassword': 'تأكيد كلمة المرور',
   'auth.createAccount': 'إنشاء حساب أنوش',
   'auth.alreadyHaveAccount': 'لديك حساب بالفعل؟ تسجيل الدخول',
+  'auth.continueGuest': 'تصفح المتجر',
 
   // Home Screen
   'home.hello': 'مرحباً، {{name}}',
+  'home.helloGuest': 'مرحباً بكم في أنوش',
   'home.freeDeliverySub': 'توصيل مجاني خلال ١٢ ساعة للطلبات فوق ٧ د.ب',
   'home.setLocation': 'حدد موقع التوصيل',
   'home.delivery24h': 'التوصيل خلال 12 ساعة',
@@ -692,4 +725,31 @@ export const AR_STRINGS: Record<TranslationKey, string> = {
   'addresses.saveAddress': 'حفظ العنوان',
   'editProfile.title': 'تعديل الملف الشخصي',
   'editProfile.saveChanges': 'حفظ التغييرات',
+
+  // Guest Browsing & Auth Prompts
+  'guest.signInCta': 'تسجيل الدخول',
+  'guest.createAccountCta': 'إنشاء حساب',
+  'guest.continueBrowsing': 'مواصلة التصفح',
+  'guest.checkoutTitle': 'سجّل الدخول لإتمام الطلب',
+  'guest.checkoutMsg':
+    'يرجى تسجيل الدخول أو إنشاء حساب أنوش مجاني لاختيار عنوان التوصيل وإتمام طلبك.',
+  'guest.checkoutReason': 'سجّل الدخول أو أنشئ حساباً لإتمام طلبك',
+  'guest.checkoutHint': 'سيُطلب منك تسجيل الدخول قبل تأكيد الطلب.',
+  'guest.ordersTitle': 'سجّل الدخول لتتبع الطلبات',
+  'guest.ordersMsg':
+    'سجّل الدخول أو أنشئ حساباً لمتابعة التوصيل النشط وتحديثات الطلبات والطلبات السابقة.',
+  'guest.profileTitle': 'متسوق زائر',
+  'guest.profileMsg':
+    'سجّل الدخول أو أنشئ حساباً لإدارة عناوين التوصيل والمفضلة وتنبيهات الطلبات.',
+  'guest.wishlistTitle': 'سجّل الدخول للمفضلة',
+  'guest.wishlistMsg':
+    'سجّل الدخول أو أنشئ حساباً لحفظ منتجاتك المفضلة عبر أجهزتك وإعادة طلبها بسهولة.',
+  'guest.notificationsTitle': 'سجّل الدخول لتنبيهات الطلبات',
+  'guest.notificationsMsg':
+    'سجّل الدخول أو أنشئ حساباً لاستلام تأكيدات الطلبات وتنبيهات التوصيل المباشرة.',
+  'guest.addressTitle': 'سجّل الدخول للعناوين',
+  'guest.addressMsg':
+    'سجّل الدخول أو أنشئ حساباً لحفظ واختيار عناوين التوصيل الخاصة بك في البحرين.',
+  'guest.accountRequiredTitle': 'الحساب مطلوب',
+  'guest.accountRequiredMsg': 'يرجى تسجيل الدخول أو إنشاء حساب أنوش مجاني للمتابعة.',
 };

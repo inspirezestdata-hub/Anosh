@@ -14,6 +14,7 @@ import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
 import { DeleteAccountModal } from '../../components/DeleteAccountModal';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -147,6 +148,21 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
         </Text>
       </View>
 
+      {!currentUser ? (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          alwaysBounceVertical
+          refreshControl={refreshControl}
+        >
+          <GuestAuthCard
+            icon="person-circle-outline"
+            title={t('guest.profileTitle')}
+            message={t('guest.profileMsg')}
+            redirectTo={{ screen: 'EditProfile' }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        </ScrollView>
+      ) : (
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -627,6 +643,7 @@ export const EditProfileScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
         </RevealView>
       </KeyboardAvoidingView>
+      )}
 
       <DeleteAccountModal
         visible={deleteModalOpen}

@@ -19,6 +19,7 @@ import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { DeleteAccountModal } from '../../components/DeleteAccountModal';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { getGlassTabClearance } from '../../components/LiquidGlassTabBar';
 import {
@@ -30,6 +31,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import {
@@ -51,6 +53,7 @@ type Props = CompositeScreenProps<
 export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark, toggleThemeMode } = useTheme();
   const { t } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
     currentUser,
@@ -72,8 +75,6 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     null,
   );
   const { refreshControl } = usePullToRefresh();
-
-  if (!currentUser) return null;
 
   const selectedAddress =
     addresses.find((a) => a.id === expandedAddressId) ?? null;
@@ -97,7 +98,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         <AnoshLogo size="sm" hideIcon />
         <View style={styles.topActions}>
           <Pressable
-            onPress={() => navigation.navigate('Wishlist')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Wishlist'), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+                redirectTo: { screen: 'Wishlist' },
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel="Wishlist"
@@ -110,7 +118,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             />
           </Pressable>
           <Pressable
-            onPress={() => navigation.navigate('Notifications')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Notifications'), {
+                title: t('guest.notificationsTitle'),
+                message: t('guest.notificationsMsg'),
+                icon: 'notifications-outline',
+                redirectTo: { screen: 'Notifications' },
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel="Order notifications"
@@ -141,6 +156,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           alwaysBounceVertical
           refreshControl={refreshControl}
         >
+        {!currentUser ? (
+          <GuestAuthCard
+            icon="person-circle-outline"
+            title={t('guest.profileTitle')}
+            message={t('guest.profileMsg')}
+          />
+        ) : (
+        <>
           {/* User Profile Header Card (Stitch 08_profile_addresses) */}
           <RevealView delay={0} distance={12} duration={280}>
             <View
@@ -494,6 +517,8 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             ) : null}
           </View>
         )}
+        </>
+        )}
 
         {/* Account Settings List */}
         <Text
@@ -539,6 +564,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             <LanguageSwitch variant="segmented" />
           </View>
 
+          {currentUser ? (
           <View
             style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
           >
@@ -579,9 +605,59 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               accessibilityLabel={t('profile.notifications')}
             />
           </View>
+          ) : null}
+
+          {!currentUser ? (
+          <Pressable
+            onPress={() =>
+              requireAuth(() => navigation.navigate('ManageAddresses'), {
+                title: t('guest.addressTitle'),
+                message: t('guest.addressMsg'),
+                icon: 'location-outline',
+                redirectTo: { screen: 'ManageAddresses' },
+              })
+            }
+            style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
+          >
+            <View
+              style={[
+                styles.settingIconBox,
+                { backgroundColor: colors.surfaceBlueTint },
+              ]}
+            >
+              <Ionicons
+                name="location-outline"
+                size={20}
+                color={colors.primaryDark}
+              />
+            </View>
+            <View style={styles.settingBody}>
+              <Text style={[styles.settingTitle, { color: colors.textPrimary }]}>
+                {t('profile.savedAddresses')}
+              </Text>
+              <Text
+                style={[styles.settingSub, { color: colors.textSecondary }]}
+              >
+                {t('guest.addressTitle')}
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={colors.textSecondary}
+            />
+          </Pressable>
+          ) : null}
 
           <Pressable
-            onPress={() => navigation.navigate('Wishlist')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Wishlist'), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+                redirectTo: { screen: 'Wishlist' },
+              })
+            }
             style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
           >
             <View
@@ -603,9 +679,11 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               <Text
                 style={[styles.settingSub, { color: colors.textSecondary }]}
               >
-                {wishlist.length === 1
-                  ? t('wishlist.savedCount_one')
-                  : t('wishlist.savedCount_many', { count: wishlist.length })}
+                {currentUser
+                  ? wishlist.length === 1
+                    ? t('wishlist.savedCount_one')
+                    : t('wishlist.savedCount_many', { count: wishlist.length })
+                  : t('guest.wishlistTitle')}
               </Text>
             </View>
             <Ionicons
@@ -616,7 +694,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           </Pressable>
 
           <Pressable
-            onPress={() => navigation.navigate('Notifications')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Notifications'), {
+                title: t('guest.notificationsTitle'),
+                message: t('guest.notificationsMsg'),
+                icon: 'notifications-outline',
+                redirectTo: { screen: 'Notifications' },
+              })
+            }
             style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
           >
             <View
@@ -638,7 +723,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               <Text
                 style={[styles.settingSub, { color: colors.textSecondary }]}
               >
-                {unreadNotificationCount > 0
+                {currentUser && unreadNotificationCount > 0
                   ? unreadNotificationCount === 1
                     ? t('notifications.unread_one')
                     : t('notifications.unread_many', {
@@ -654,6 +739,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             />
           </Pressable>
 
+          {currentUser ? (
           <Pressable
             onPress={() => navigation.navigate('EditProfile')}
             style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
@@ -686,6 +772,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               color={colors.textSecondary}
             />
           </Pressable>
+          ) : null}
 
           <View style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}>
             <View
@@ -723,7 +810,12 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => {
               void openPrivacyPolicy();
             }}
-            style={[styles.settingRow, { borderBottomColor: colors.surfaceBlueTint }]}
+            style={[
+              styles.settingRow,
+              currentUser
+                ? { borderBottomColor: colors.surfaceBlueTint }
+                : { borderBottomWidth: 0 },
+            ]}
           >
             <View
               style={[
@@ -754,6 +846,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             />
           </Pressable>
 
+          {currentUser ? (
           <Pressable
             onPress={() => setDeleteAccountModalOpen(true)}
             style={[styles.settingRow, { borderBottomWidth: 0 }]}
@@ -786,6 +879,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               color={colors.danger}
             />
           </Pressable>
+          ) : null}
         </View>
 
         {/* Anosh Trading Store & Contact Details */}
@@ -970,6 +1064,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         </View>
 
         {/* Prominent Soft-Blush Secure Logout Button */}
+        {currentUser ? (
         <View style={styles.logoutWrap}>
           <AnoshButton
             label={t('profile.logout')}
@@ -978,6 +1073,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => setLogoutModalOpen(true)}
           />
         </View>
+        ) : null}
         </ScrollView>
       </FocusReveal>
 

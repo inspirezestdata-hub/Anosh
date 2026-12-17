@@ -4,6 +4,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import {
   AnimatedPressable,
   LivePulseDot,
@@ -144,6 +145,16 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
+        {!currentUser ? (
+          <GuestAuthCard
+            icon="notifications-outline"
+            title={t('guest.notificationsTitle')}
+            message={t('guest.notificationsMsg')}
+            redirectTo={{ screen: 'Notifications' }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        ) : (
+        <>
         {alertsPaused && currentUser ? (
           <View
             style={[
@@ -346,6 +357,8 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
               </RevealView>
             );
           })
+        )}
+        </>
         )}
         </ScrollView>
     </SafeScreen>

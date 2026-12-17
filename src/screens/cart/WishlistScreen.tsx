@@ -5,6 +5,7 @@ import { SafeScreen } from '../../components/SafeScreen';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
 import { RiyalPrice } from '../../components/RiyalPrice';
 import { ScreenHeader } from '../../components/ScreenHeader';
@@ -22,7 +23,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Wishlist'>;
 export const WishlistScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
   const { t, getProductCopy } = useLanguage();
-  const { products, wishlist, toggleWishlist, moveWishlistToCart } = useApp();
+  const { currentUser, products, wishlist, toggleWishlist, moveWishlistToCart } = useApp();
   const { refreshControl } = usePullToRefresh();
 
   const savedProducts = products.filter((p) => wishlist.includes(p.id));
@@ -46,7 +47,15 @@ export const WishlistScreen: React.FC<Props> = ({ navigation }) => {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        {savedProducts.length === 0 ? (
+        {!currentUser ? (
+          <GuestAuthCard
+            icon="heart-outline"
+            title={t('guest.wishlistTitle')}
+            message={t('guest.wishlistMsg')}
+            redirectTo={{ screen: 'Wishlist' }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        ) : savedProducts.length === 0 ? (
           <RevealView delay={40} distance={14} scaleFrom={0.98}>
             <View
               style={[

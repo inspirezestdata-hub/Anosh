@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { getGlassTabClearance } from '../../components/LiquidGlassTabBar';
 import {
   FocusReveal,
@@ -20,6 +21,7 @@ import { RiyalPrice } from '../../components/RiyalPrice';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { MainTabParamList, OrderStatus, RootStackParamList } from '../../types';
@@ -47,8 +49,9 @@ type HistoryFilter = 'all' | 'delivered' | 'rejected' | 'cancelled';
 export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
   const { t, getOrderStatusText } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
-  const { orders, unreadNotificationCount, wishlist, cancelOrder, reorder } = useApp();
+  const { currentUser, orders, unreadNotificationCount, wishlist, cancelOrder, reorder } = useApp();
   const { refreshControl } = usePullToRefresh();
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -139,7 +142,14 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
         <AnoshLogo size="sm" hideIcon />
         <View style={styles.topRightActions}>
           <Pressable
-            onPress={() => navigation.navigate('Wishlist')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Wishlist'), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+                redirectTo: { screen: 'Wishlist' },
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel={`Wishlist (${wishlist.length})`}
@@ -155,7 +165,14 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
             />
           </Pressable>
           <Pressable
-            onPress={() => navigation.navigate('Notifications')}
+            onPress={() =>
+              requireAuth(() => navigation.navigate('Notifications'), {
+                title: t('guest.notificationsTitle'),
+                message: t('guest.notificationsMsg'),
+                icon: 'notifications-outline',
+                redirectTo: { screen: 'Notifications' },
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel={`Order notifications (${unreadNotificationCount} unread)`}
@@ -210,6 +227,14 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         </View>
 
+        {!currentUser ? (
+          <GuestAuthCard
+            icon="receipt-outline"
+            title={t('guest.ordersTitle')}
+            message={t('guest.ordersMsg')}
+          />
+        ) : (
+        <>
         {/* Segmented Tabs: Active Orders | Order History */}
         <View
           style={[
@@ -878,6 +903,8 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
           </>
         )}
         </RevealView>
+        </>
+        )}
       </ScrollView>
       </FocusReveal>
 

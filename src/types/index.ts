@@ -312,8 +312,23 @@ export type MainTabParamList = {
   ProfileTab: undefined;
 };
 
+export type AuthRedirectTarget =
+  | { screen: 'Checkout' }
+  | { screen: 'Wishlist' }
+  | { screen: 'Notifications' }
+  | { screen: 'EditProfile'; params?: { focusPassword?: boolean } }
+  | { screen: 'ManageAddresses'; params?: { selectForCheckout?: boolean } }
+  | { screen: 'AddressForm'; params?: { addressId?: string } };
+
 export type RootStackParamList = {
-  Auth: undefined;
+  Auth:
+    | {
+        initialMode?: 'login' | 'signup' | 'reset';
+        prefillEmail?: string;
+        redirectTo?: AuthRedirectTarget;
+        promptReason?: string;
+      }
+    | undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   ProductDetail: { productId: string; variationId?: string };
   Wishlist: undefined;

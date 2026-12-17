@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
@@ -25,7 +25,7 @@ import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, SHADOWS } from '../../theme/tokens';
-import { AuthStackParamList } from '../../types';
+import { RootStackParamList } from '../../types';
 import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
 import {
   FloatingBob,
@@ -43,7 +43,7 @@ import {
 const LOGIN_WATER_VIDEO = require('../../../assets/videos/login-water.mp4');
 const SHOW_DEMO_AUTH = process.env.EXPO_PUBLIC_ENABLE_DEMO_AUTH === 'true';
 
-type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
+type Props = NativeStackScreenProps<RootStackParamList, 'Auth'>;
 type AuthMode = 'login' | 'signup' | 'reset';
 type ResetStep = 'email' | 'verify';
 
@@ -135,11 +135,12 @@ const GlassField: React.FC<GlassFieldProps> = ({
   );
 };
 
-export const LoginScreen: React.FC<Props> = ({ route }) => {
+export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
   const { t } = useLanguage();
   const isFocused = useIsFocused();
   const {
+    currentUser,
     storeContact,
     login,
     register,
@@ -150,7 +151,7 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
   } = useApp();
   const { refreshControl } = usePullToRefresh();
 
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [mode, setMode] = useState<AuthMode>(route.params?.initialMode ?? 'login');
   const [resetStep, setResetStep] = useState<ResetStep>('email');
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [recoverySent, setRecoverySent] = useState(false);
@@ -165,9 +166,43 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetSentEmail, setResetSentEmail] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const completedAuthRef = useRef(false);
 
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (route.params?.initialMode) {
+      setMode(route.params.initialMode);
+    }
+    if (route.params?.prefillEmail) {
+      setEmail(route.params.prefillEmail);
+    }
+  }, [route.params?.initialMode, route.params?.prefillEmail]);
+
+  useEffect(() => {
+    if (!currentUser || submitting || !isFocused || completedAuthRef.current) {
+      return;
+    }
+    completedAuthRef.current = true;
+    const target = route.params?.redirectTo;
+    if (target) {
+      (navigation.replace as (name: string, params?: object) => void)(
+        target.screen,
+        'params' in target ? target.params : undefined,
+      );
+    } else if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.replace('MainTabs');
+    }
+  }, [
+    currentUser,
+    submitting,
+    isFocused,
+    navigation,
+    route.params?.redirectTo,
+  ]);
 
   const player = useVideoPlayer(LOGIN_WATER_VIDEO, (videoPlayer) => {
     videoPlayer.loop = true;
@@ -358,7 +393,21 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
             {/* Top Utility Bar + Centered Circular Brand Emblem */}
             <View style={styles.topSection}>
               <View style={[styles.topActionRow, { justifyContent: 'space-between' }]}>
-                <LanguageSwitch variant="compact" onDarkBg />
+                <View style={styles.topLeftActions}>
+                  {navigation.canGoBack() ? (
+                    <Pressable
+                      onPress={() => navigation.goBack()}
+                      hitSlop={HIT_SLOP}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('auth.continueGuest')}
+                      style={styles.helpPill}
+                    >
+                      <Ionicons name="close" size={15} color="#FFFFFF" />
+                      <Text style={styles.helpText}>{t('auth.continueGuest')}</Text>
+                    </Pressable>
+                  ) : null}
+                  <LanguageSwitch variant="compact" onDarkBg />
+                </View>
                 <Pressable
                   onPress={() => setHelpOpen(true)}
                   hitSlop={HIT_SLOP}
@@ -410,6 +459,23 @@ export const LoginScreen: React.FC<Props> = ({ route }) => {
                         ? t('auth.createAccount')
                         : t('auth.resetTab')}
                   </Text>
+                  {route.params?.promptReason ? (
+                    <View
+                      style={[
+                        styles.promptReasonPill,
+                        { borderColor: 'rgba(134, 239, 172, 0.35)' },
+                      ]}
+                    >
+                      <Ionicons
+                        name="information-circle-outline"
+                        size={15}
+                        color={colors.cyanSoft}
+                      />
+                      <Text style={styles.promptReasonText}>
+                        {route.params.promptReason}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               </RevealView>
 
@@ -904,6 +970,30 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     alignItems: 'center',
     marginBottom: 4,
+    gap: 8,
+  },
+  topLeftActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  promptReasonPill: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: 'rgba(2, 16, 36, 0.55)',
+  },
+  promptReasonText: {
+    flex: 1,
+    fontFamily: FONTS.bodyMedium,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: '#E0F2FE',
   },
   helpPill: {
     flexDirection: 'row',

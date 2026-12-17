@@ -36,6 +36,7 @@ import { LAUNCH_BANNERS, PROMO_BANNERS } from '../../data/catalog';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { TranslationKey } from '../../i18n/translations';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import {
@@ -116,6 +117,7 @@ const QUICK_CHIPS: {
 export const HomeScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark } = useTheme();
   const { t, isRTL, getBannerCopy, getOrderStatusText } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
     currentUser,
@@ -320,7 +322,14 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
                     </Pressable>
 
                     <Pressable
-                      onPress={() => navigation.navigate('Wishlist')}
+                      onPress={() =>
+                        requireAuth(() => navigation.navigate('Wishlist'), {
+                          title: t('guest.wishlistTitle'),
+                          message: t('guest.wishlistMsg'),
+                          icon: 'heart-outline',
+                          redirectTo: { screen: 'Wishlist' },
+                        })
+                      }
                       hitSlop={HIT_SLOP}
                       accessibilityRole="button"
                       accessibilityLabel={t('wishlist.savedCount_many', {
@@ -344,7 +353,17 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
                     </Pressable>
 
                     <Pressable
-                      onPress={() => navigation.navigate('Notifications')}
+                      onPress={() =>
+                        requireAuth(
+                          () => navigation.navigate('Notifications'),
+                          {
+                            title: t('guest.notificationsTitle'),
+                            message: t('guest.notificationsMsg'),
+                            icon: 'notifications-outline',
+                            redirectTo: { screen: 'Notifications' },
+                          },
+                        )
+                      }
                       hitSlop={HIT_SLOP}
                       accessibilityRole="button"
                       accessibilityLabel={t('notifications.title')}
@@ -366,7 +385,9 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
 
                 <View style={styles.welcomeBlock}>
                   <Text style={[styles.welcomeHeadline, { color: '#FFFFFF' }]}>
-                    {t('home.hello', { name: firstName })}
+                    {currentUser
+                      ? t('home.hello', { name: firstName })
+                      : t('home.helloGuest')}
                   </Text>
                   <Text
                     style={[
@@ -381,7 +402,14 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
 
               <View style={styles.locationPillRow}>
                 <Pressable
-                  onPress={() => navigation.navigate('ManageAddresses')}
+                  onPress={() =>
+                    requireAuth(() => navigation.navigate('ManageAddresses'), {
+                      title: t('guest.addressTitle'),
+                      message: t('guest.addressMsg'),
+                      icon: 'location-outline',
+                      redirectTo: { screen: 'ManageAddresses' },
+                    })
+                  }
                   accessibilityRole="button"
                   accessibilityLabel={t('home.setLocation')}
                   style={({ pressed }) => [

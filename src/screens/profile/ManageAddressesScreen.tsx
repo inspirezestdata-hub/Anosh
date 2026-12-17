@@ -11,10 +11,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from '../../components/SafeScreen';
 import { AnoshButton } from '../../components/AnoshButton';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { DeliveryAddress, RootStackParamList } from '../../types';
@@ -26,7 +28,9 @@ export const ManageAddressesScreen: React.FC<Props> = ({
   route,
 }) => {
   const { colors } = useTheme();
+  const { t } = useLanguage();
   const {
+    currentUser,
     addresses,
     deleteAddress,
     setDefaultAddress,
@@ -49,15 +53,17 @@ export const ManageAddressesScreen: React.FC<Props> = ({
         }
         onBack={() => navigation.goBack()}
         rightElement={
-          <Pressable
-            onPress={() => navigation.navigate('AddressForm')}
-            hitSlop={HIT_SLOP}
-            accessibilityRole="button"
-            accessibilityLabel="Add new delivery address"
-            style={[styles.addTopBtn, { backgroundColor: colors.primary }]}
-          >
-            <Ionicons name="add" size={20} color="#FFFFFF" />
-          </Pressable>
+          currentUser ? (
+            <Pressable
+              onPress={() => navigation.navigate('AddressForm')}
+              hitSlop={HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel="Add new delivery address"
+              style={[styles.addTopBtn, { backgroundColor: colors.primary }]}
+            >
+              <Ionicons name="add" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : undefined
         }
       />
 
@@ -68,7 +74,18 @@ export const ManageAddressesScreen: React.FC<Props> = ({
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        {addresses.length === 0 ? (
+        {!currentUser ? (
+          <GuestAuthCard
+            icon="location-outline"
+            title={t('guest.addressTitle')}
+            message={t('guest.addressMsg')}
+            redirectTo={{
+              screen: 'ManageAddresses',
+              params: { selectForCheckout },
+            }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        ) : addresses.length === 0 ? (
           <RevealView delay={35} distance={14} scaleFrom={0.98}>
             <View
               style={[

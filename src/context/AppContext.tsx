@@ -96,9 +96,39 @@ import {
 } from '../utils/validation';
 
 const RECENT_SEARCHES_KEY = '@anosh/recent_searches_v1';
+const GUEST_CART_KEY = '@anosh/guest_cart_v1';
 const MOCK_REMOVED_CACHE_KEY = '@anosh/store_mock_removed_v1';
 const STORE_CONTACT_CACHE_KEY = '@anosh/store_contact_v1';
 const STORE_BRANDS_CACHE_KEY = '@anosh/store_brands_v1';
+
+const parseGuestCartItems = (raw: string | null): CartItem[] => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CartItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CartItem).id === 'string' &&
+        typeof (item as CartItem).productId === 'string' &&
+        typeof (item as CartItem).variationId === 'string' &&
+        typeof (item as CartItem).quantity === 'number' &&
+        Number.isFinite((item as CartItem).quantity) &&
+        (item as CartItem).quantity > 0,
+    );
+  } catch {
+    return [];
+  }
+};
+
+const persistGuestCart = (items: CartItem[]): void => {
+  if (items.length === 0) {
+    AsyncStorage.removeItem(GUEST_CART_KEY).catch(() => {});
+  } else {
+    AsyncStorage.setItem(GUEST_CART_KEY, JSON.stringify(items)).catch(() => {});
+  }
+};
 
 const DEFAULT_CATEGORIES: StoreCategoryMeta[] = CATEGORY_CARDS.map((c, idx) => ({
   id: c.id,
@@ -693,17 +723,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Listen to Firebase Auth state changes
   useEffect(() => {
+    let active = true;
     const unsubAuth = onAuthStateChanged(firebaseAuth, (user) => {
       setFbUser(user);
       if (!user) {
         setCurrentUser(null);
         setAddresses([]);
-        setCart([]);
         setWishlist([]);
         setOrders([]);
         setOrdersHydrated(false);
         setNotifications([]);
-        setAuthHydrated(true);
+        AsyncStorage.getItem(GUEST_CART_KEY)
+          .then((raw) => {
+            if (!active || firebaseAuth.currentUser) return;
+            setCart(parseGuestCartItems(raw));
+          })
+          .catch(() => {
+            if (active && !firebaseAuth.currentUser) {
+              setCart([]);
+            }
+          })
+          .finally(() => {
+            if (active) {
+              setAuthHydrated(true);
+            }
+          });
       } else {
         setCurrentUser((prev) =>
           prev?.id === user.uid ? prev : buildFallbackUserFromAuth(user),
@@ -711,16 +755,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         setAuthHydrated(true);
       }
     });
-    return unsubAuth;
+    return () => {
+      active = false;
+      unsubAuth();
+    };
   }, []);
 
   // Subscribe to signed-in user's private Firestore profile, addresses, cart, wishlist, orders, and notifications
   useEffect(() => {
     if (!fbUser) return;
+    let cancelled = false;
     const uid = fbUser.uid;
     setOrdersHydrated(false);
     notifInitForUidRef.current = null;
     seenNotifIdsRef.current = new Set();
+
+    // Hold incoming remote cart snapshots until local guest cart merge finishes
+    let mergeDone = false;
+    let latestRemoteItems: CartItem[] | null = null;
+
+    const unsubCart = onSnapshot(
+      collection(firestoreDb, 'users', uid, 'cart'),
+      (snap) => {
+        const items = snap.docs.map((d) => ({
+          ...(d.data() as CartItem),
+          id: d.id,
+        }));
+        latestRemoteItems = items;
+        if (mergeDone) {
+          setCart(items);
+        }
+      },
+      () => {},
+    );
+
+    // Merge any items added while browsing as guest into the signed-in user's cart
+    void (async () => {
+      try {
+        const rawGuest = await AsyncStorage.getItem(GUEST_CART_KEY);
+        const guestItems = parseGuestCartItems(rawGuest);
+        if (cancelled) return;
+        if (guestItems.length === 0) {
+          mergeDone = true;
+          if (latestRemoteItems !== null) {
+            setCart(latestRemoteItems);
+          }
+          return;
+        }
+
+        await AsyncStorage.removeItem(GUEST_CART_KEY).catch(() => {});
+        const existingSnap = await getDocs(
+          collection(firestoreDb, 'users', uid, 'cart'),
+        );
+        if (cancelled) return;
+
+        const merged = new Map<string, CartItem>();
+        for (const docSnap of existingSnap.docs) {
+          const item = docSnap.data() as CartItem;
+          merged.set(docSnap.id, { ...item, id: docSnap.id });
+        }
+        for (const guestItem of guestItems) {
+          const prev = merged.get(guestItem.id);
+          merged.set(guestItem.id, {
+            id: guestItem.id,
+            productId: guestItem.productId,
+            variationId: guestItem.variationId,
+            quantity: (prev?.quantity ?? 0) + guestItem.quantity,
+          });
+        }
+
+        const mergedList = Array.from(merged.values());
+        setCart(mergedList);
+        const batch = writeBatch(firestoreDb);
+        for (const item of mergedList) {
+          batch.set(doc(firestoreDb, 'users', uid, 'cart', item.id), item);
+        }
+        await batch.commit();
+        mergeDone = true;
+      } catch {
+        mergeDone = true;
+        if (latestRemoteItems !== null) {
+          setCart(latestRemoteItems);
+        }
+      }
+    })();
 
     const syncDevicePushToken = async (
       enabled: boolean,
@@ -806,16 +924,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           userId: uid,
         }));
         setAddresses(list);
-      },
-      () => {},
-    );
-
-    const unsubCart = onSnapshot(
-      collection(firestoreDb, 'users', uid, 'cart'),
-      (snap) => {
-        setCart(
-          snap.docs.map((d) => ({ ...(d.data() as CartItem), id: d.id })),
-        );
       },
       () => {},
     );
@@ -934,6 +1042,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     return () => {
+      cancelled = true;
       unsubUserDoc();
       unsubAddresses();
       unsubCart();
@@ -1669,9 +1778,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const addToCart = useCallback(
     (productId: string, variationId: string, quantity = 1): ActionResult => {
-      if (!currentUser) {
-        return { ok: false, error: 'Sign in first to add items to your cart.' };
-      }
       const product = products.find((p) => p.id === productId);
       if (!product) return { ok: false, error: 'Product not found.' };
       const variation = findVariation(product, variationId);
@@ -1692,12 +1798,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       const cartId = existing?.id ?? `cart-${productId}-${variation.id}`;
-      setDoc(doc(firestoreDb, 'users', currentUser.id, 'cart', cartId), {
+      const nextItem: CartItem = {
         id: cartId,
         productId,
         variationId: variation.id,
         quantity: nextQty,
-      }).catch(() => {});
+      };
+
+      if (currentUser) {
+        setDoc(
+          doc(firestoreDb, 'users', currentUser.id, 'cart', cartId),
+          nextItem,
+        ).catch(() => {});
+      } else {
+        setCart((prev) => {
+          const found = prev.some((c) => c.id === cartId);
+          const next = found
+            ? prev.map((c) => (c.id === cartId ? nextItem : c))
+            : [...prev, nextItem];
+          persistGuestCart(next);
+          return next;
+        });
+      }
 
       showToast(
         'Added to Cart',
@@ -1710,11 +1832,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateCartQuantity = useCallback(
     (cartItemId: string, quantity: number) => {
-      if (!currentUser) return;
       if (quantity <= 0) {
-        deleteDoc(doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId)).catch(
-          () => {},
-        );
+        if (currentUser) {
+          deleteDoc(
+            doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
+          ).catch(() => {});
+        } else {
+          setCart((prev) => {
+            const next = prev.filter((c) => c.id !== cartItemId);
+            persistGuestCart(next);
+            return next;
+          });
+        }
         return;
       }
       const target = cart.find((c) => c.id === cartItemId);
@@ -1722,35 +1851,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       const prod = products.find((p) => p.id === target.productId);
       const variation = prod ? findVariation(prod, target.variationId) : null;
       const capped = variation ? Math.min(variation.stock, quantity) : quantity;
-      updateDoc(doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId), {
-        quantity: capped,
-      }).catch(() => {});
+
+      if (currentUser) {
+        updateDoc(
+          doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
+          { quantity: capped },
+        ).catch(() => {});
+      } else {
+        setCart((prev) => {
+          const next = prev.map((c) =>
+            c.id === cartItemId ? { ...c, quantity: capped } : c,
+          );
+          persistGuestCart(next);
+          return next;
+        });
+      }
     },
     [currentUser, cart, products],
   );
 
   const removeFromCart = useCallback(
     (cartItemId: string) => {
-      if (!currentUser) return;
-      deleteDoc(doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId)).catch(
-        () => {},
-      );
+      if (currentUser) {
+        deleteDoc(
+          doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
+        ).catch(() => {});
+      } else {
+        setCart((prev) => {
+          const next = prev.filter((c) => c.id !== cartItemId);
+          persistGuestCart(next);
+          return next;
+        });
+      }
     },
     [currentUser],
   );
 
   const clearCart = useCallback(() => {
-    if (!currentUser || cart.length === 0) return;
-    const batch = writeBatch(firestoreDb);
-    for (const item of cart) {
-      batch.delete(doc(firestoreDb, 'users', currentUser.id, 'cart', item.id));
+    if (cart.length === 0) return;
+    if (currentUser) {
+      const batch = writeBatch(firestoreDb);
+      for (const item of cart) {
+        batch.delete(doc(firestoreDb, 'users', currentUser.id, 'cart', item.id));
+      }
+      batch.commit().catch(() => {});
+    } else {
+      setCart([]);
+      persistGuestCart([]);
     }
-    batch.commit().catch(() => {});
   }, [currentUser, cart]);
 
   const toggleWishlist = useCallback(
     (productId: string) => {
-      if (!currentUser) return;
+      if (!currentUser) {
+        showToast('Sign In Required', 'Sign in to save favourite items.', 'red');
+        return;
+      }
       const prod = products.find((p) => p.id === productId);
       const exists = wishlist.includes(productId);
       const ref = doc(firestoreDb, 'users', currentUser.id, 'wishlist', productId);

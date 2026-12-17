@@ -15,6 +15,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { getGlassTabClearance } from '../../components/LiquidGlassTabBar';
 import {
   AnimatedProgressBar,
@@ -27,6 +28,7 @@ import { RiyalPrice } from '../../components/RiyalPrice';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { MainTabParamList, RootStackParamList } from '../../types';
@@ -48,8 +50,10 @@ type ActiveSegment = 'cart' | 'wishlist';
 export const CartScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
   const { t, getProductCopy } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
+    currentUser,
     cart,
     cartTotals,
     isFirstOrderEligible,
@@ -458,7 +462,13 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
 
                           <View style={styles.cardActionsMini}>
                             <Pressable
-                              onPress={() => toggleWishlist(product.id)}
+                              onPress={() =>
+                                requireAuth(() => toggleWishlist(product.id), {
+                                  title: t('guest.wishlistTitle'),
+                                  message: t('guest.wishlistMsg'),
+                                  icon: 'heart-outline',
+                                })
+                              }
                               hitSlop={HIT_SLOP}
                               accessibilityRole="button"
                               accessibilityLabel={
@@ -750,12 +760,36 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
                 ) : null}
 
                 <AnoshButton
-                  label={t('cart.proceedCheckout')}
+                  label={
+                    currentUser
+                      ? t('cart.proceedCheckout')
+                      : t('guest.checkoutTitle')
+                  }
                   iconRight="arrow-forward"
                   disabled={isBelowMinimum}
-                  onPress={() => navigation.navigate('Checkout')}
+                  onPress={() =>
+                    requireAuth(() => navigation.navigate('Checkout'), {
+                      title: t('guest.checkoutTitle'),
+                      message: t('guest.checkoutMsg'),
+                      confirmLabel: t('guest.signInCta'),
+                      icon: 'bag-check-outline',
+                      redirectTo: { screen: 'Checkout' },
+                      promptReason: t('guest.checkoutReason'),
+                    })
+                  }
                   style={styles.checkoutBtn}
                 />
+
+                {!currentUser && !isBelowMinimum ? (
+                  <Text
+                    style={[
+                      styles.guestCheckoutHint,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t('guest.checkoutHint')}
+                  </Text>
+                ) : null}
 
                 {isBelowMinimum ? (
                   <AnoshButton
@@ -769,7 +803,13 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
             </>
           )
         ) : /* WISHLIST VIEW */
-        savedProducts.length === 0 ? (
+        !currentUser ? (
+          <GuestAuthCard
+            icon="heart-outline"
+            title={t('guest.wishlistTitle')}
+            message={t('guest.wishlistMsg')}
+          />
+        ) : savedProducts.length === 0 ? (
           <View
             style={[
               styles.emptyCard,
@@ -1199,6 +1239,12 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodySemi,
     fontSize: 12.5,
     lineHeight: 17,
+  },
+  guestCheckoutHint: {
+    fontFamily: FONTS.body,
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 6,
   },
   wishlistGrid: {
     flexDirection: 'row',

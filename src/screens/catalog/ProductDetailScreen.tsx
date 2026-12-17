@@ -23,6 +23,7 @@ import { RiyalPrice } from '../../components/RiyalPrice';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useAuthPrompt } from '../../navigation/AuthPromptContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
@@ -42,6 +43,7 @@ const BENTO_FEATURES = [
 export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors, isDark } = useTheme();
   const { t, getProductCopy } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
     products,
@@ -169,7 +171,13 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             />
           </Pressable>
           <Pressable
-            onPress={() => toggleWishlist(product.id)}
+            onPress={() =>
+              requireAuth(() => toggleWishlist(product.id), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+              })
+            }
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
             accessibilityLabel={

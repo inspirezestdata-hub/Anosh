@@ -14,9 +14,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from '../../components/SafeScreen';
+import { GuestAuthCard } from '../../components/GuestAuthCard';
 import { RevealView, triggerLayoutEase } from '../../components/Motion';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { AddressLabel, RootStackParamList } from '../../types';
@@ -36,6 +38,7 @@ const LABEL_OPTIONS: {
 
 export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
+  const { t } = useLanguage();
   const {
     currentUser,
     defaultAddress,
@@ -296,6 +299,25 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
         ) : null}
       </View>
 
+      {!currentUser ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          alwaysBounceVertical
+          refreshControl={refreshControl}
+          contentContainerStyle={styles.scrollContent}
+        >
+          <GuestAuthCard
+            icon="location-outline"
+            title={t('guest.addressTitle')}
+            message={t('guest.addressMsg')}
+            redirectTo={{
+              screen: 'AddressForm',
+              params: addressId ? { addressId } : undefined,
+            }}
+            onContinueBrowsing={() => navigation.goBack()}
+          />
+        </ScrollView>
+      ) : (
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -845,6 +867,7 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
         </RevealView>
       </KeyboardAvoidingView>
+      )}
     </SafeScreen>
   );
 };

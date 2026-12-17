@@ -12,9 +12,8 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { InitialLoadingScreen } from '../components/InitialLoadingScreen';
 import { LiquidGlassTabBar } from '../components/LiquidGlassTabBar';
 import { useApp } from '../context/AppContext';
-import { ForgotPasswordScreen } from '../screens/auth/ForgotPasswordScreen';
+import { AuthPromptProvider } from './AuthPromptContext';
 import { LoginScreen } from '../screens/auth/LoginScreen';
-import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { CartScreen } from '../screens/cart/CartScreen';
 import { WishlistScreen } from '../screens/cart/WishlistScreen';
 import { CategoriesScreen } from '../screens/catalog/CategoriesScreen';
@@ -32,7 +31,6 @@ import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
 import {
-  AuthStackParamList,
   MainTabParamList,
   RootStackParamList,
 } from '../types';
@@ -41,29 +39,9 @@ import {
   resolveNotificationTarget,
 } from '../utils/orderLogic';
 
-const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 export const rootNavigationRef = createNavigationContainerRef<RootStackParamList>();
-
-const AuthNavigator: React.FC = () => {
-  const { colors } = useTheme();
-  return (
-    <AuthStack.Navigator
-      initialRouteName="Login"
-      screenOptions={{
-        headerShown: false,
-        animation: 'slide_from_right',
-        gestureEnabled: true,
-        contentStyle: { backgroundColor: colors.canvas },
-      }}
-    >
-      <AuthStack.Screen name="Login" component={LoginScreen} />
-      <AuthStack.Screen name="Register" component={RegisterScreen} />
-      <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-    </AuthStack.Navigator>
-  );
-};
 
 const MainTabsNavigator: React.FC = () => {
   const { colors } = useTheme();
@@ -124,6 +102,38 @@ export const AppNavigator: React.FC = () => {
   const { isHydrated, currentUser, markNotificationRead } = useApp();
   const { colors, isDark } = useTheme();
   const handledNotifResponsesRef = useRef<Set<string>>(new Set());
+  const prevUserRef = useRef(currentUser);
+
+  const handleOpenAuth = useCallback((params?: RootStackParamList['Auth']) => {
+    if (rootNavigationRef.isReady()) {
+      rootNavigationRef.navigate('Auth', params);
+    }
+  }, []);
+
+  useEffect(() => {
+    const hadUser = Boolean(prevUserRef.current);
+    prevUserRef.current = currentUser;
+    if (hadUser && !currentUser && rootNavigationRef.isReady()) {
+      const currentRouteName = rootNavigationRef.getCurrentRoute()?.name;
+      const protectedRoutes = new Set([
+        'Wishlist',
+        'Checkout',
+        'OrderConfirmation',
+        'OrderTracking',
+        'Notifications',
+        'EditProfile',
+        'ManageAddresses',
+        'AddressForm',
+        'Auth',
+      ]);
+      if (currentRouteName && protectedRoutes.has(currentRouteName)) {
+        rootNavigationRef.reset({
+          index: 0,
+          routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }],
+        });
+      }
+    }
+  }, [currentUser]);
 
   const routeFromNotificationResponse = useCallback(
     (response: Notifications.NotificationResponse | null | undefined) => {
@@ -230,8 +240,12 @@ export const AppNavigator: React.FC = () => {
 
   return (
     <NavigationContainer ref={rootNavigationRef} theme={navTheme}>
-      {currentUser ? (
+      <AuthPromptProvider
+        currentUser={currentUser}
+        onNavigateToAuth={handleOpenAuth}
+      >
         <RootStack.Navigator
+          initialRouteName="MainTabs"
           screenOptions={{
             headerShown: false,
             animation: 'default',
@@ -263,10 +277,17 @@ export const AppNavigator: React.FC = () => {
             name="AddressForm"
             component={AddressFormScreen}
           />
+          <RootStack.Screen
+            name="Auth"
+            component={LoginScreen}
+            options={{
+              presentation: 'modal',
+              animation: 'slide_from_bottom',
+              gestureEnabled: true,
+            }}
+          />
         </RootStack.Navigator>
-      ) : (
-        <AuthNavigator />
-      )}
+      </AuthPromptProvider>
     </NavigationContainer>
   );
 };

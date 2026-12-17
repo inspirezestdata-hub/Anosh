@@ -6,6 +6,7 @@ import { SpringPop } from './Motion';
 import { RiyalPrice } from './RiyalPrice';
 import { useApp } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAuthPrompt } from '../navigation/AuthPromptContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../theme/tokens';
 import { Product } from '../types';
@@ -32,6 +33,7 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const { t, getProductCopy } = useLanguage();
+  const { requireAuth } = useAuthPrompt();
   const { cart, addToCart, updateCartQuantity, toggleWishlist, isWishlisted } =
     useApp();
   const [addPulse, setAddPulse] = useState(0);
@@ -149,7 +151,11 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
           <Pressable
             onPress={(e) => {
               e.stopPropagation();
-              toggleWishlist(product.id);
+              requireAuth(() => toggleWishlist(product.id), {
+                title: t('guest.wishlistTitle'),
+                message: t('guest.wishlistMsg'),
+                icon: 'heart-outline',
+              });
             }}
             hitSlop={HIT_SLOP}
             accessibilityRole="button"
