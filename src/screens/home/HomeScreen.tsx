@@ -57,6 +57,7 @@ type Props = CompositeScreenProps<
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const BANNER_WIDTH = Math.min(SCREEN_WIDTH - 40, 500);
 const BANNER_GAP = 14;
+const HERO_RED = '#9E1B2A';
 
 function useBannerAutoScroll(params: {
   count: number;
@@ -512,7 +513,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
 
   const isFocused = useIsFocused();
   const [activeChip, setActiveChip] = useState<string>('all');
-  const { refreshControl } = usePullToRefresh();
+  const { refreshControl } = usePullToRefresh({ tintColor: '#FFFFFF' });
 
   const firstName = useMemo(() => {
     const raw = currentUser?.fullName?.trim();
@@ -587,14 +588,18 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
   return (
     <SafeScreen
       edges={['top']}
-      style={[styles.safe, { backgroundColor: '#9E1B2A' }]}
+      style={[styles.safe, { backgroundColor: HERO_RED }]}
     >
       {isFocused ? <StatusBar style="light" /> : null}
 
       <FocusReveal style={{ flex: 1, backgroundColor: colors.canvas }}>
+        {/* Keeps top pull-to-refresh overscroll matching the red hero header without tinting bottom bounce */}
+        <View pointerEvents="none" style={styles.topBounceBackdrop} />
         <ScrollView
-          style={{ flex: 1, backgroundColor: colors.canvas }}
+          style={styles.scrollView}
           contentContainerStyle={{
+            flexGrow: 1,
+            backgroundColor: colors.canvas,
             paddingBottom: getGlassTabClearance(insets.bottom),
           }}
           showsVerticalScrollIndicator={false}
@@ -613,7 +618,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
               <View
                 style={[
                   styles.heroHeaderSheet,
-                  { backgroundColor: '#9E1B2A' },
+                  { backgroundColor: HERO_RED },
                 ]}
               >
                 <View style={styles.topActionBar}>
@@ -1056,6 +1061,18 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  scrollView: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  topBounceBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '50%',
+    backgroundColor: HERO_RED,
+  },
   heroBandOuter: {
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,

@@ -3,11 +3,27 @@ import { RefreshControl } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { useTheme } from '../theme/ThemeContext';
 
+export interface PullToRefreshOptions {
+  onAfterRefresh?: () => void;
+  tintColor?: string;
+}
+
 /**
  * Shared pull-to-refresh hook providing a theme-matched RefreshControl
  * for all ScrollView and FlatList screens across Anosh.
  */
-export function usePullToRefresh(onAfterRefresh?: () => void) {
+export function usePullToRefresh(
+  optionsOrCallback?: (() => void) | PullToRefreshOptions,
+) {
+  const onAfterRefresh =
+    typeof optionsOrCallback === 'function'
+      ? optionsOrCallback
+      : optionsOrCallback?.onAfterRefresh;
+  const customTintColor =
+    typeof optionsOrCallback === 'function'
+      ? undefined
+      : optionsOrCallback?.tintColor;
+
   const { refreshData } = useApp();
   const { colors } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
@@ -30,7 +46,7 @@ export function usePullToRefresh(onAfterRefresh?: () => void) {
     <RefreshControl
       refreshing={refreshing}
       onRefresh={onRefresh}
-      tintColor={colors.primary}
+      tintColor={customTintColor ?? colors.primary}
       colors={[colors.primary, colors.skyBlue]}
       progressBackgroundColor={colors.surface}
     />
