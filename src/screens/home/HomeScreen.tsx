@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -59,14 +60,12 @@ const BANNER_GAP = 14;
 
 function useBannerAutoScroll(params: {
   count: number;
-  activeIndex: number;
   setActiveIndex: React.Dispatch<React.SetStateAction<number>>;
   scrollRef: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
   intervalMs: number;
   enabled: boolean;
 }) {
-  const { count, activeIndex, setActiveIndex, scrollRef, intervalMs, enabled } =
-    params;
+  const { count, setActiveIndex, scrollRef, intervalMs, enabled } = params;
   const pausedRef = useRef(false);
 
   useEffect(() => {
@@ -83,20 +82,400 @@ function useBannerAutoScroll(params: {
       });
     }, intervalMs);
     return () => clearInterval(timer);
-  }, [count, enabled, intervalMs, activeIndex, scrollRef, setActiveIndex]);
+  }, [count, enabled, intervalMs, scrollRef, setActiveIndex]);
 
-  return {
-    onScrollBeginDrag: () => {
-      pausedRef.current = true;
-    },
-    onScrollEndDrag: () => {
-      pausedRef.current = false;
-    },
-    onMomentumScrollEnd: () => {
-      pausedRef.current = false;
-    },
-  };
+  return useMemo(
+    () => ({
+      onScrollBeginDrag: () => {
+        pausedRef.current = true;
+      },
+      onScrollEndDrag: () => {
+        pausedRef.current = false;
+      },
+      onMomentumScrollEnd: () => {
+        pausedRef.current = false;
+      },
+    }),
+    [],
+  );
 }
+
+interface HomeCarouselDotsProps {
+  items: PromoBanner[];
+  activeIdx: number;
+  scrollRef: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
+  onSelectIndex: (idx: number) => void;
+  labelPrefix: string;
+}
+
+const HomeCarouselDots: React.FC<HomeCarouselDotsProps> = memo(
+  ({ items, activeIdx, scrollRef, onSelectIndex, labelPrefix }) => {
+    const { colors } = useTheme();
+    return (
+      <View style={styles.dotsRow}>
+        {items.map((item, idx) => (
+          <Pressable
+            key={item.id}
+            onPress={() => {
+              onSelectIndex(idx);
+              scrollRef.current?.scrollTo({
+                x: idx * (BANNER_WIDTH + BANNER_GAP),
+                animated: true,
+              });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Show ${labelPrefix} ${idx + 1}`}
+            style={[
+              styles.dot,
+              {
+                width: activeIdx === idx ? 20 : 6,
+                backgroundColor:
+                  activeIdx === idx ? colors.primary : colors.borderStrong,
+              },
+            ]}
+          />
+        ))}
+      </View>
+    );
+  },
+);
+
+const HomePromoCarousel: React.FC<{
+  banners: PromoBanner[];
+  isFocused: boolean;
+  onPressBanner: (banner: PromoBanner) => void;
+}> = memo(({ banners, isFocused, onPressBanner }) => {
+  const { colors } = useTheme();
+  const { t, isRTL, getBannerCopy } = useLanguage();
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const bannerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
+    null,
+  );
+
+  const promoAutoScrollHandlers = useBannerAutoScroll({
+    count: banners.length,
+    setActiveIndex: setBannerIndex,
+    scrollRef: bannerScrollRef,
+    intervalMs: 4200,
+    enabled: isFocused,
+  });
+
+  const handleBannerScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const idx = Math.round(
+        e.nativeEvent.contentOffset.x / (BANNER_WIDTH + BANNER_GAP),
+      );
+      if (idx >= 0 && idx < banners.length) {
+        setBannerIndex((prev) => (prev === idx ? prev : idx));
+      }
+    },
+    [banners.length],
+  );
+
+  if (banners.length === 0) return null;
+
+  return (
+    <RevealView delay={70} distance={14} style={styles.sectionBlock}>
+      <View style={styles.sectionHeader}>
+        <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+          {t('home.curatedOffers')}
+        </Text>
+        <HomeCarouselDots
+          items={banners}
+          activeIdx={bannerIndex}
+          scrollRef={bannerScrollRef}
+          onSelectIndex={setBannerIndex}
+          labelPrefix="offer"
+        />
+      </View>
+
+      <ScrollView
+        ref={bannerScrollRef}
+        horizontal
+        pagingEnabled={false}
+        decelerationRate="fast"
+        snapToInterval={BANNER_WIDTH + BANNER_GAP}
+        showsHorizontalScrollIndicator={false}
+        onScroll={handleBannerScroll}
+        {...promoAutoScrollHandlers}
+        scrollEventThrottle={16}
+        style={{ direction: 'ltr' }}
+        contentContainerStyle={styles.bannerScroll}
+      >
+        {banners.map((banner) => {
+          const isRedTone = banner.tone === 'red';
+          const cardBg = isRedTone ? '#9E1B2A' : '#0E3B66';
+          const accentColor = isRedTone ? '#9E1B2A' : '#0369A1';
+          const bannerCopy = getBannerCopy(banner);
+          return (
+            <AnimatedPressable
+              key={banner.id}
+              scaleTo={0.98}
+              onPress={() => onPressBanner(banner)}
+              accessibilityRole="button"
+              accessibilityLabel={`${bannerCopy.title}. ${bannerCopy.ctaLabel}`}
+              style={[
+                styles.bannerCard,
+                SHADOWS.elevated,
+                {
+                  width: BANNER_WIDTH,
+                  backgroundColor: cardBg,
+                  direction: isRTL ? 'rtl' : 'ltr',
+                },
+              ]}
+            >
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.bannerOrb,
+                  {
+                    backgroundColor: isRedTone
+                      ? 'rgba(255, 228, 230, 0.14)'
+                      : 'rgba(56, 189, 248, 0.18)',
+                  },
+                ]}
+              />
+
+              <View style={styles.bannerSplitRow}>
+                <View style={styles.bannerTextCol}>
+                  <View
+                    style={[
+                      styles.bannerBadge,
+                      {
+                        backgroundColor: isRedTone
+                          ? colors.primarySoft
+                          : colors.cyanLight,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.bannerBadgeText,
+                        {
+                          color: isRedTone
+                            ? colors.onPrimaryFixed
+                            : colors.onCyan,
+                        },
+                      ]}
+                    >
+                      {bannerCopy.badge}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.bannerTitle} numberOfLines={2}>
+                    {bannerCopy.title}
+                  </Text>
+
+                  <View style={styles.bannerCta}>
+                    <Text
+                      style={[styles.bannerCtaText, { color: accentColor }]}
+                    >
+                      {bannerCopy.ctaLabel}
+                    </Text>
+                    <Ionicons
+                      name={isRTL ? 'arrow-back' : 'arrow-forward'}
+                      size={13}
+                      color={accentColor}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.bannerMediaFrame}>
+                  <Image
+                    source={resolveMediaSource(banner.imageKey, banner.imageUrl)}
+                    style={styles.bannerMediaImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={banner.id}
+                  />
+                </View>
+              </View>
+            </AnimatedPressable>
+          );
+        })}
+      </ScrollView>
+    </RevealView>
+  );
+});
+
+const HomeLaunchCarousel: React.FC<{
+  banners: PromoBanner[];
+  isFocused: boolean;
+  onPressBanner: (banner: PromoBanner) => void;
+}> = memo(({ banners, isFocused, onPressBanner }) => {
+  const { colors } = useTheme();
+  const { t, isRTL, getBannerCopy } = useLanguage();
+  const [launchBannerIndex, setLaunchBannerIndex] = useState(0);
+  const launchScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
+    null,
+  );
+
+  const launchAutoScrollHandlers = useBannerAutoScroll({
+    count: banners.length,
+    setActiveIndex: setLaunchBannerIndex,
+    scrollRef: launchScrollRef,
+    intervalMs: 5200,
+    enabled: isFocused,
+  });
+
+  const handleLaunchScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const idx = Math.round(
+        e.nativeEvent.contentOffset.x / (BANNER_WIDTH + BANNER_GAP),
+      );
+      if (idx >= 0 && idx < banners.length) {
+        setLaunchBannerIndex((prev) => (prev === idx ? prev : idx));
+      }
+    },
+    [banners.length],
+  );
+
+  if (banners.length === 0) return null;
+
+  return (
+    <RevealView delay={160} distance={14} style={styles.sectionBlock}>
+      <View style={styles.sectionHeader}>
+        <View style={styles.launchHeaderTitleRow}>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+            {t('home.whatsNew')}
+          </Text>
+          <View
+            style={[
+              styles.launchSectionTag,
+              { backgroundColor: colors.primarySoft },
+            ]}
+          >
+            <Text
+              style={[
+                styles.launchSectionTagText,
+                { color: colors.primaryDark },
+              ]}
+            >
+              {t('home.launchesTag')}
+            </Text>
+          </View>
+        </View>
+        <HomeCarouselDots
+          items={banners}
+          activeIdx={launchBannerIndex}
+          scrollRef={launchScrollRef}
+          onSelectIndex={setLaunchBannerIndex}
+          labelPrefix="new launch banner"
+        />
+      </View>
+
+      <ScrollView
+        ref={launchScrollRef}
+        horizontal
+        pagingEnabled={false}
+        decelerationRate="fast"
+        snapToInterval={BANNER_WIDTH + BANNER_GAP}
+        showsHorizontalScrollIndicator={false}
+        onScroll={handleLaunchScroll}
+        {...launchAutoScrollHandlers}
+        scrollEventThrottle={16}
+        style={{ direction: 'ltr' }}
+        contentContainerStyle={styles.bannerScroll}
+      >
+        {banners.map((banner) => {
+          const isRedTone = banner.tone === 'red';
+          const cardBg = isRedTone ? '#9E1B2A' : '#0E3B66';
+          const accentColor = isRedTone ? '#9E1B2A' : '#0369A1';
+          const bannerCopy = getBannerCopy(banner);
+          return (
+            <AnimatedPressable
+              key={banner.id}
+              scaleTo={0.98}
+              onPress={() => onPressBanner(banner)}
+              accessibilityRole="button"
+              accessibilityLabel={`${bannerCopy.badge}: ${bannerCopy.title}. ${bannerCopy.ctaLabel}`}
+              style={[
+                styles.launchBannerCard,
+                SHADOWS.elevated,
+                {
+                  width: BANNER_WIDTH,
+                  backgroundColor: cardBg,
+                  direction: isRTL ? 'rtl' : 'ltr',
+                },
+              ]}
+            >
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.launchBannerOrb,
+                  {
+                    backgroundColor: isRedTone
+                      ? 'rgba(255, 228, 230, 0.14)'
+                      : 'rgba(56, 189, 248, 0.18)',
+                  },
+                ]}
+              />
+
+              <View style={styles.bannerSplitRow}>
+                <View style={styles.launchTextCol}>
+                  <View
+                    style={[
+                      styles.launchBadge,
+                      {
+                        backgroundColor: isRedTone
+                          ? colors.primarySoft
+                          : colors.cyanLight,
+                      },
+                    ]}
+                  >
+                    <LivePulseDot color={accentColor} size={5} />
+                    <Text
+                      style={[
+                        styles.bannerBadgeText,
+                        {
+                          color: isRedTone
+                            ? colors.onPrimaryFixed
+                            : colors.onCyan,
+                        },
+                      ]}
+                    >
+                      {bannerCopy.badge}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.launchTitle} numberOfLines={1}>
+                    {bannerCopy.title}
+                  </Text>
+                  <Text style={styles.launchSubtitle} numberOfLines={2}>
+                    {bannerCopy.subtitle}
+                  </Text>
+
+                  <View style={styles.launchCta}>
+                    <Text
+                      style={[styles.bannerCtaText, { color: accentColor }]}
+                    >
+                      {bannerCopy.ctaLabel}
+                    </Text>
+                    <Ionicons
+                      name={isRTL ? 'arrow-back' : 'arrow-forward'}
+                      size={13}
+                      color={accentColor}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.launchMediaFrame}>
+                  <Image
+                    source={resolveMediaSource(banner.imageKey, banner.imageUrl)}
+                    style={styles.bannerMediaImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    recyclingKey={banner.id}
+                  />
+                </View>
+              </View>
+            </AnimatedPressable>
+          );
+        })}
+      </ScrollView>
+    </RevealView>
+  );
+});
 
 const QUICK_CHIPS: {
   id: string;
@@ -116,7 +495,7 @@ const QUICK_CHIPS: {
 
 export const HomeScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark } = useTheme();
-  const { t, isRTL, getBannerCopy, getOrderStatusText } = useLanguage();
+  const { t, isRTL, getOrderStatusText } = useLanguage();
   const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
@@ -133,33 +512,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
 
   const isFocused = useIsFocused();
   const [activeChip, setActiveChip] = useState<string>('all');
-  const [bannerIndex, setBannerIndex] = useState(0);
-  const [launchBannerIndex, setLaunchBannerIndex] = useState(0);
   const { refreshControl } = usePullToRefresh();
-  const bannerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
-    null,
-  );
-  const launchScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(
-    null,
-  );
-
-  const promoAutoScrollHandlers = useBannerAutoScroll({
-    count: promoBanners.length,
-    activeIndex: bannerIndex,
-    setActiveIndex: setBannerIndex,
-    scrollRef: bannerScrollRef,
-    intervalMs: 4200,
-    enabled: isFocused,
-  });
-
-  const launchAutoScrollHandlers = useBannerAutoScroll({
-    count: launchBanners.length,
-    activeIndex: launchBannerIndex,
-    setActiveIndex: setLaunchBannerIndex,
-    scrollRef: launchScrollRef,
-    intervalMs: 5200,
-    enabled: isFocused,
-  });
 
   const firstName = useMemo(() => {
     const raw = currentUser?.fullName?.trim();
@@ -186,80 +539,50 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
     [products],
   );
 
-  const openProduct = (product: Product) => {
-    navigation.navigate('ProductDetail', { productId: product.id });
-  };
-
-  const getSnapIndex = (offsetX: number, count: number) => {
-    const idx = Math.round(offsetX / (BANNER_WIDTH + BANNER_GAP));
-    return idx >= 0 && idx < count ? idx : -1;
-  };
-
-  const handleBannerScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const idx = getSnapIndex(e.nativeEvent.contentOffset.x, promoBanners.length);
-    if (idx !== -1 && idx !== bannerIndex) {
-      setBannerIndex(idx);
-    }
-  };
-
-  const handleLaunchScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const idx = getSnapIndex(
-      e.nativeEvent.contentOffset.x,
-      launchBanners.length,
-    );
-    if (idx !== -1 && idx !== launchBannerIndex) {
-      setLaunchBannerIndex(idx);
-    }
-  };
-
-  const handleBannerPress = (banner: PromoBanner) => {
-    if (banner.targetProductId) {
-      navigation.navigate('ProductDetail', {
-        productId: banner.targetProductId,
-      });
-      return;
-    }
-    if (banner.targetCategory === 'all') {
-      navigation.navigate('CategoriesTab', { initialCategory: undefined });
-    } else {
-      navigation.navigate('CategoriesTab', {
-        initialCategory: banner.targetCategory,
-      });
-    }
-  };
-
-  const renderCarouselDots = (
-    items: PromoBanner[],
-    activeIdx: number,
-    ref: React.RefObject<React.ComponentRef<typeof ScrollView> | null>,
-    setIdx: (idx: number) => void,
-    labelPrefix: string,
-  ) => (
-    <View style={styles.dotsRow}>
-      {items.map((item, idx) => (
-        <Pressable
-          key={item.id}
-          onPress={() => {
-            setIdx(idx);
-            ref.current?.scrollTo({
-              x: idx * (BANNER_WIDTH + BANNER_GAP),
-              animated: true,
-            });
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Show ${labelPrefix} ${idx + 1}`}
-          style={[
-            styles.dot,
-            {
-              width: activeIdx === idx ? 20 : 6,
-              backgroundColor:
-                activeIdx === idx ? colors.primary : colors.borderStrong,
-            },
-          ]}
-        />
-      ))}
-    </View>
+  const openProduct = useCallback(
+    (product: Product) => {
+      navigation.navigate('ProductDetail', { productId: product.id });
+    },
+    [navigation],
   );
+
+  const handleBannerPress = useCallback(
+    (banner: PromoBanner) => {
+      if (banner.targetProductId) {
+        navigation.navigate('ProductDetail', {
+          productId: banner.targetProductId,
+        });
+        return;
+      }
+      if (banner.targetCategory === 'all') {
+        navigation.navigate('CategoriesTab', { initialCategory: undefined });
+      } else {
+        navigation.navigate('CategoriesTab', {
+          initialCategory: banner.targetCategory,
+        });
+      }
+    },
+    [navigation],
+  );
+
+  const handleSelectHomeCategory = useCallback(
+    (cat: Product['category']) => {
+      navigation.navigate('CategoriesTab', {
+        initialCategory: cat,
+        navToken: Date.now(),
+      });
+    },
+    [navigation],
+  );
+
+  const renderFeaturedItem = useCallback(
+    ({ item }: { item: Product }) => (
+      <ProductCard product={item} compact onPress={openProduct} />
+    ),
+    [openProduct],
+  );
+
+  const featuredKeyExtractor = useCallback((item: Product) => item.id, []);
 
   return (
     <SafeScreen
@@ -528,127 +851,11 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
         ) : null}
 
         {/* Section 1: Special Offers Editorial Carousel */}
-        {promoBanners.length > 0 ? (
-        <RevealView delay={70} distance={14} style={styles.sectionBlock}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-              {t('home.curatedOffers')}
-            </Text>
-            {renderCarouselDots(
-              promoBanners,
-              bannerIndex,
-              bannerScrollRef,
-              setBannerIndex,
-              'offer',
-            )}
-          </View>
-
-          <ScrollView
-            ref={bannerScrollRef}
-            horizontal
-            pagingEnabled={false}
-            decelerationRate="fast"
-            snapToInterval={BANNER_WIDTH + BANNER_GAP}
-            showsHorizontalScrollIndicator={false}
-            onScroll={handleBannerScroll}
-            {...promoAutoScrollHandlers}
-            scrollEventThrottle={16}
-            style={{ direction: 'ltr' }}
-            contentContainerStyle={styles.bannerScroll}
-          >
-            {promoBanners.map((banner) => {
-              const isRedTone = banner.tone === 'red';
-              const cardBg = isRedTone ? '#9E1B2A' : '#0E3B66';
-              const accentColor = isRedTone ? '#9E1B2A' : '#0369A1';
-              const bannerCopy = getBannerCopy(banner);
-              return (
-                <AnimatedPressable
-                  key={banner.id}
-                  scaleTo={0.98}
-                  onPress={() => handleBannerPress(banner)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${bannerCopy.title}. ${bannerCopy.ctaLabel}`}
-                  style={[
-                    styles.bannerCard,
-                    SHADOWS.elevated,
-                    {
-                      width: BANNER_WIDTH,
-                      backgroundColor: cardBg,
-                      direction: isRTL ? 'rtl' : 'ltr',
-                    },
-                  ]}
-                >
-                  {/* Soft ambient light circle behind content */}
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.bannerOrb,
-                      {
-                        backgroundColor: isRedTone
-                          ? 'rgba(255, 228, 230, 0.14)'
-                          : 'rgba(56, 189, 248, 0.18)',
-                      },
-                    ]}
-                  />
-
-                  <View style={styles.bannerSplitRow}>
-                    <View style={styles.bannerTextCol}>
-                      <View
-                        style={[
-                          styles.bannerBadge,
-                          {
-                            backgroundColor: isRedTone
-                              ? colors.primarySoft
-                              : colors.cyanLight,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.bannerBadgeText,
-                            {
-                              color: isRedTone
-                                ? colors.onPrimaryFixed
-                                : colors.onCyan,
-                            },
-                          ]}
-                        >
-                          {bannerCopy.badge}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.bannerTitle} numberOfLines={2}>
-                        {bannerCopy.title}
-                      </Text>
-
-                      <View style={styles.bannerCta}>
-                        <Text
-                          style={[styles.bannerCtaText, { color: accentColor }]}
-                        >
-                          {bannerCopy.ctaLabel}
-                        </Text>
-                        <Ionicons
-                          name={isRTL ? 'arrow-back' : 'arrow-forward'}
-                          size={13}
-                          color={accentColor}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.bannerMediaFrame}>
-                      <Image
-                        source={resolveMediaSource(banner.imageKey, banner.imageUrl)}
-                        style={styles.bannerMediaImg}
-                        contentFit="cover"
-                      />
-                    </View>
-                  </View>
-                </AnimatedPressable>
-              );
-            })}
-          </ScrollView>
-        </RevealView>
-        ) : null}
+        <HomePromoCarousel
+          banners={promoBanners}
+          isFocused={isFocused}
+          onPressBanner={handleBannerPress}
+        />
 
         {/* Section 2: Shop by Category */}
         <RevealView delay={130} distance={14} style={styles.sectionBlock}>
@@ -675,157 +882,16 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             products={products}
             categories={categories}
             containerStyle={styles.catGridPad}
-            onSelectCategory={(cat) =>
-              navigation.navigate('CategoriesTab', {
-                initialCategory: cat,
-                navToken: Date.now(),
-              })
-            }
+            onSelectCategory={handleSelectHomeCategory}
           />
         </RevealView>
 
         {/* Section 3: What's New & Product Launch Banners */}
-        {launchBanners.length > 0 ? (
-        <RevealView delay={160} distance={14} style={styles.sectionBlock}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.launchHeaderTitleRow}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-                {t('home.whatsNew')}
-              </Text>
-              <View
-                style={[
-                  styles.launchSectionTag,
-                  { backgroundColor: colors.primarySoft },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.launchSectionTagText,
-                    { color: colors.primaryDark },
-                  ]}
-                >
-                  {t('home.launchesTag')}
-                </Text>
-              </View>
-            </View>
-            {renderCarouselDots(
-              launchBanners,
-              launchBannerIndex,
-              launchScrollRef,
-              setLaunchBannerIndex,
-              'new launch banner',
-            )}
-          </View>
-
-          <ScrollView
-            ref={launchScrollRef}
-            horizontal
-            pagingEnabled={false}
-            decelerationRate="fast"
-            snapToInterval={BANNER_WIDTH + BANNER_GAP}
-            showsHorizontalScrollIndicator={false}
-            onScroll={handleLaunchScroll}
-            {...launchAutoScrollHandlers}
-            scrollEventThrottle={16}
-            style={{ direction: 'ltr' }}
-            contentContainerStyle={styles.bannerScroll}
-          >
-            {launchBanners.map((banner) => {
-              const isRedTone = banner.tone === 'red';
-              const cardBg = isRedTone ? '#9E1B2A' : '#0E3B66';
-              const accentColor = isRedTone ? '#9E1B2A' : '#0369A1';
-              const bannerCopy = getBannerCopy(banner);
-              return (
-                <AnimatedPressable
-                  key={banner.id}
-                  scaleTo={0.98}
-                  onPress={() => handleBannerPress(banner)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${bannerCopy.badge}: ${bannerCopy.title}. ${bannerCopy.ctaLabel}`}
-                  style={[
-                    styles.launchBannerCard,
-                    SHADOWS.elevated,
-                    {
-                      width: BANNER_WIDTH,
-                      backgroundColor: cardBg,
-                      direction: isRTL ? 'rtl' : 'ltr',
-                    },
-                  ]}
-                >
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.launchBannerOrb,
-                      {
-                        backgroundColor: isRedTone
-                          ? 'rgba(255, 228, 230, 0.14)'
-                          : 'rgba(56, 189, 248, 0.18)',
-                      },
-                    ]}
-                  />
-
-                  <View style={styles.bannerSplitRow}>
-                    <View style={styles.launchTextCol}>
-                      <View
-                        style={[
-                          styles.launchBadge,
-                          {
-                            backgroundColor: isRedTone
-                              ? colors.primarySoft
-                              : colors.cyanLight,
-                          },
-                        ]}
-                      >
-                        <LivePulseDot color={accentColor} size={5} />
-                        <Text
-                          style={[
-                            styles.bannerBadgeText,
-                            {
-                              color: isRedTone
-                                ? colors.onPrimaryFixed
-                                : colors.onCyan,
-                            },
-                          ]}
-                        >
-                          {bannerCopy.badge}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.launchTitle} numberOfLines={1}>
-                        {bannerCopy.title}
-                      </Text>
-                      <Text style={styles.launchSubtitle} numberOfLines={2}>
-                        {bannerCopy.subtitle}
-                      </Text>
-
-                      <View style={styles.launchCta}>
-                        <Text
-                          style={[styles.bannerCtaText, { color: accentColor }]}
-                        >
-                          {bannerCopy.ctaLabel}
-                        </Text>
-                        <Ionicons
-                          name={isRTL ? 'arrow-back' : 'arrow-forward'}
-                          size={13}
-                          color={accentColor}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.launchMediaFrame}>
-                      <Image
-                        source={IMAGE_REGISTRY[banner.imageKey]}
-                        style={styles.bannerMediaImg}
-                        contentFit="cover"
-                      />
-                    </View>
-                  </View>
-                </AnimatedPressable>
-              );
-            })}
-          </ScrollView>
-        </RevealView>
-        ) : null}
+        <HomeLaunchCarousel
+          banners={launchBanners}
+          isFocused={isFocused}
+          onPressBanner={handleBannerPress}
+        />
 
         {/* Section 4: Discover Essentials Carousel with Icon Quick-Filters */}
         <RevealView delay={200} distance={14} style={styles.sectionBlock}>
@@ -929,11 +995,13 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
                 data={featuredProducts}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                keyExtractor={(item) => item.id}
+                keyExtractor={featuredKeyExtractor}
                 contentContainerStyle={styles.horizontalList}
-                renderItem={({ item }) => (
-                  <ProductCard product={item} compact onPress={openProduct} />
-                )}
+                initialNumToRender={4}
+                maxToRenderPerBatch={4}
+                windowSize={3}
+                removeClippedSubviews={Platform.OS === 'android'}
+                renderItem={renderFeaturedItem}
               />
             )}
           </RevealView>

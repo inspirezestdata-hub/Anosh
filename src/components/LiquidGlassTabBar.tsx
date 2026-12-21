@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Platform,
@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { SpringPop } from './Motion';
+import { isReduceMotionEnabled, SpringPop } from './Motion';
 import { useTheme } from '../theme/ThemeContext';
 import { FONTS, RADII } from '../theme/tokens';
 
@@ -24,11 +24,15 @@ const TabBarIcon: React.FC<{
   focused: boolean;
   color: string;
   badge?: number;
-}> = ({ name, focused, color, badge }) => {
+}> = memo(({ name, focused, color, badge }) => {
   const { colors, isDark } = useTheme();
   const scale = useRef(new Animated.Value(focused ? 1.1 : 1)).current;
 
   useEffect(() => {
+    if (isReduceMotionEnabled()) {
+      scale.setValue(focused ? 1.1 : 1);
+      return;
+    }
     Animated.spring(scale, {
       toValue: focused ? 1.1 : 1,
       speed: 26,
@@ -58,7 +62,7 @@ const TabBarIcon: React.FC<{
       ) : null}
     </View>
   );
-};
+});
 
 export const LiquidGlassTabBar: React.FC<BottomTabBarProps> = ({
   state,

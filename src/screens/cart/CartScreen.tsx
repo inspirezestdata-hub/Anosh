@@ -425,6 +425,8 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
                           source={resolveMediaSource(product.imageKey, product.imageUrl)}
                           style={styles.cartImage}
                           contentFit="cover"
+                          cachePolicy="memory-disk"
+                          recyclingKey={item.id}
                         />
                       </Pressable>
 
@@ -881,6 +883,8 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
                       source={resolveMediaSource(prod.imageKey, prod.imageUrl)}
                       style={styles.wishImage}
                       contentFit="cover"
+                      cachePolicy="memory-disk"
+                      recyclingKey={prod.id}
                     />
                     <Pressable
                       onPress={() => toggleWishlist(prod.id)}

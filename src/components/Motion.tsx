@@ -46,6 +46,10 @@ AccessibilityInfo.isReduceMotionEnabled()
   })
   .catch(() => {});
 
+export function isReduceMotionEnabled(): boolean {
+  return cachedReduceMotion;
+}
+
 interface AnimatedPressableProps extends PressableProps {
   children: React.ReactNode;
   scaleTo?: number;

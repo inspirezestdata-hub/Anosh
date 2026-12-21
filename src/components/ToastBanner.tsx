@@ -2,12 +2,12 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useApp } from '../context/AppContext';
+import { useToast } from '../context/AppContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../theme/tokens';
 
 export const ToastBanner: React.FC = () => {
-  const { toast, dismissToast } = useApp();
+  const { toast, dismissToast } = useToast();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 

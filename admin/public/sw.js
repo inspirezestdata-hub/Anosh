@@ -1,4 +1,4 @@
-const CACHE_NAME = 'anosh-admin-shell-v3';
+const CACHE_NAME = 'anosh-admin-shell-v4';
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',

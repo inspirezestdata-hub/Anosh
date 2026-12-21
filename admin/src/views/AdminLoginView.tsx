@@ -77,7 +77,7 @@ export const AdminLoginView: React.FC = () => {
           <img
             src="/images/anosh-logo.png"
             alt="Anosh logo"
-            className="h-11 w-11 rounded-xl bg-white object-contain p-1 shadow-xs"
+            className="h-11 w-11 rounded-xl object-contain"
           />
           <div className="min-w-0">
             <h1 className="font-display text-lg font-extrabold tracking-tight">

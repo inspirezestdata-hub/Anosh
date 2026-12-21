@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import {
   StyleProp,
   StyleSheet,
@@ -19,7 +19,7 @@ interface BahrainiDinarSymbolProps {
  * Compact Bahraini Dinar currency mark ('BD' in English, 'د.ب' in Arabic)
  * aligned cleanly with price typography across the app.
  */
-export const BahrainiDinarSymbol: React.FC<BahrainiDinarSymbolProps> = ({
+const BahrainiDinarSymbolBase: React.FC<BahrainiDinarSymbolProps> = ({
   size = 11,
   color,
 }) => {
@@ -42,6 +42,8 @@ export const BahrainiDinarSymbol: React.FC<BahrainiDinarSymbolProps> = ({
   );
 };
 
+export const BahrainiDinarSymbol = memo(BahrainiDinarSymbolBase);
+
 interface RiyalPriceProps {
   amount: number;
   style?: StyleProp<TextStyle>;
@@ -56,7 +58,7 @@ interface RiyalPriceProps {
  * Displays a numeric price prefixed by the Bahraini Dinar symbol/code ('BD' / 'د.ب'),
  * matching typography size and text color seamlessly.
  */
-export const RiyalPrice: React.FC<RiyalPriceProps> = ({
+const RiyalPriceBase: React.FC<RiyalPriceProps> = ({
   amount,
   style,
   containerStyle,
@@ -90,6 +92,8 @@ export const RiyalPrice: React.FC<RiyalPriceProps> = ({
     </View>
   );
 };
+
+export const RiyalPrice = memo(RiyalPriceBase);
 
 const styles = StyleSheet.create({
   row: {

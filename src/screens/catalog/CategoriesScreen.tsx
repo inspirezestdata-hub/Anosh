@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,6 +30,9 @@ import {
   CategoryBrandsGrid,
 } from '../../components/BrandLogoGrid';
 import { useApp } from '../../context/AppContext';
+import {
+  CategoryBrandMeta,
+} from '../../data/catalog';
 import { SUBCATEGORIES_BY_CATEGORY } from '../../data/catalog';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -38,6 +42,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import {
   MainTabParamList,
+  Product,
   ProductCategory,
   ProductSubCategory,
   RootStackParamList,
@@ -253,7 +258,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
     ],
   );
 
-  const resetFilters = () => {
+  const resetFilters = useCallback(() => {
     setCategory('all');
     setSubCategory('all');
     setQuery('');
@@ -262,7 +267,71 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
     setSelectedBrand('all');
     setSelectedVolumeId('all');
     setShowAllInCategory(false);
-  };
+  }, []);
+
+  const hasCategoryBrands = Boolean(categoryBrands && categoryBrands.length > 0);
+  const handleSelectCategory = useCallback(
+    (cat: ProductCategory) => {
+      triggerLayoutEase();
+      if (
+        category === cat &&
+        hasCategoryBrands &&
+        (selectedBrand !== 'all' || showAllInCategory)
+      ) {
+        setSelectedBrand('all');
+        setSelectedVolumeId('all');
+        setSubCategory('all');
+        setShowAllInCategory(false);
+        return;
+      }
+      setCategory((prev) => (prev === cat ? 'all' : cat));
+      setSubCategory('all');
+      setSelectedBrand('all');
+      setSelectedVolumeId('all');
+      setShowAllInCategory(false);
+    },
+    [category, hasCategoryBrands, selectedBrand, showAllInCategory],
+  );
+
+  const handleSelectBrand = useCallback((brand: CategoryBrandMeta) => {
+    triggerLayoutEase();
+    setSelectedBrand(brand.id);
+    setSelectedVolumeId('all');
+    setSubCategory('all');
+    setShowAllInCategory(false);
+  }, []);
+
+  const handleViewAllBrands = useCallback(() => {
+    triggerLayoutEase();
+    setShowAllInCategory(true);
+  }, []);
+
+  const handleOpenProduct = useCallback(
+    (prod: Product, varId?: string) => {
+      navigation.navigate('ProductDetail', {
+        productId: prod.id,
+        variationId: varId,
+      });
+    },
+    [navigation],
+  );
+
+  const preferredBrandProp = selectedBrand !== 'all' ? selectedBrand : undefined;
+  const renderProductItem = useCallback(
+    ({ item }: { item: Product }) => (
+      <View style={styles.cardWrap}>
+        <ProductCard
+          product={item}
+          preferredBrand={preferredBrandProp}
+          showFullAddButton
+          onPress={handleOpenProduct}
+        />
+      </View>
+    ),
+    [handleOpenProduct, preferredBrandProp],
+  );
+
+  const keyExtractor = useCallback((item: Product) => item.id, []);
 
   return (
     <SafeScreen
@@ -361,7 +430,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
         <FlatList
           data={isShowingBrandsGrid ? [] : filteredProducts}
           style={{ flex: 1, backgroundColor: colors.canvas }}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           numColumns={2}
           columnWrapperStyle={styles.columnWrap}
           contentContainerStyle={[
@@ -370,6 +439,11 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
           ]}
           showsVerticalScrollIndicator={false}
           alwaysBounceVertical
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          updateCellsBatchingPeriod={40}
+          removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={refreshControl}
           ListHeaderComponent={
             <RevealView delay={20} distance={10} duration={260}>
@@ -428,25 +502,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
               categories={categories}
               selectedCategory={category}
               compact
-              onSelectCategory={(cat) => {
-                triggerLayoutEase();
-                if (
-                  category === cat &&
-                  Boolean(categoryBrands && categoryBrands.length > 0) &&
-                  (selectedBrand !== 'all' || showAllInCategory)
-                ) {
-                  setSelectedBrand('all');
-                  setSelectedVolumeId('all');
-                  setSubCategory('all');
-                  setShowAllInCategory(false);
-                  return;
-                }
-                setCategory((prev) => (prev === cat ? 'all' : cat));
-                setSubCategory('all');
-                setSelectedBrand('all');
-                setSelectedVolumeId('all');
-                setShowAllInCategory(false);
-              }}
+              onSelectCategory={handleSelectCategory}
             />
 
             {/* Selected Brand Header Bar */}
@@ -882,17 +938,8 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
               title={t(brandsTitleKey)}
               subtitle={t(brandsSubKey)}
               viewAllLabel={t(viewAllKey)}
-              onSelectBrand={(brand) => {
-                triggerLayoutEase();
-                setSelectedBrand(brand.id);
-                setSelectedVolumeId('all');
-                setSubCategory('all');
-                setShowAllInCategory(false);
-              }}
-              onViewAll={() => {
-                triggerLayoutEase();
-                setShowAllInCategory(true);
-              }}
+              onSelectBrand={handleSelectBrand}
+              onViewAll={handleViewAllBrands}
             />
           ) : (
             <View
@@ -922,21 +969,7 @@ export const CategoriesScreen: React.FC<Props> = ({ navigation, route }) => {
             </View>
           )
         }
-        renderItem={({ item }) => (
-          <View style={styles.cardWrap}>
-            <ProductCard
-              product={item}
-              preferredBrand={selectedBrand !== 'all' ? selectedBrand : undefined}
-              showFullAddButton
-              onPress={(prod, varId) =>
-                navigation.navigate('ProductDetail', {
-                  productId: prod.id,
-                  variationId: varId,
-                })
-              }
-            />
-          </View>
-        )}
+        renderItem={renderProductItem}
         />
       </FocusReveal>
     </SafeScreen>

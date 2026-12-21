@@ -100,8 +100,13 @@ export function calculateCartTotals(
   let subtotal = 0;
   let savings = 0;
 
+  const productById = new Map<string, Product>();
+  for (const prod of products) {
+    productById.set(prod.id, prod);
+  }
+
   for (const item of cart) {
-    const product = products.find((p) => p.id === item.productId);
+    const product = productById.get(item.productId);
     if (!product) {
       continue;
     }
@@ -310,14 +315,19 @@ export function filterAndSortProducts(
   });
 
   const sortBy = params.sortBy ?? 'popular';
+  if (sortBy === 'price_low' || sortBy === 'price_high') {
+    const decorated = filtered.map((product) => ({
+      product,
+      price: findVariation(product).price,
+    }));
+    decorated.sort((a, b) =>
+      sortBy === 'price_low' ? a.price - b.price : b.price - a.price,
+    );
+    return decorated.map((entry) => entry.product);
+  }
+
   return [...filtered].sort((a, b) => {
-    const varA = findVariation(a);
-    const varB = findVariation(b);
     switch (sortBy) {
-      case 'price_low':
-        return varA.price - varB.price;
-      case 'price_high':
-        return varB.price - varA.price;
       case 'rating':
         return b.rating - a.rating;
       case 'newest':
@@ -468,9 +478,14 @@ export function buildOrderRecord(input: {
   const orderNumber = `AN-${now.getFullYear()}-${orderSeq}`;
   const orderId = `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
+  const productById = new Map<string, Product>();
+  for (const prod of input.products) {
+    productById.set(prod.id, prod);
+  }
+
   const items: OrderItemSnapshot[] = [];
   for (const cartItem of input.cart) {
-    const product = input.products.find((p) => p.id === cartItem.productId);
+    const product = productById.get(cartItem.productId);
     if (!product) {
       continue;
     }

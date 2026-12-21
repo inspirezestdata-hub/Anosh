@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, {
@@ -44,7 +44,9 @@ export const BrandArtwork: React.FC<BrandArtworkProps> = ({
           source={{ uri: cleanUrl }}
           style={styles.brandPhoto}
           contentFit="contain"
-          transition={200}
+          cachePolicy="memory-disk"
+          recyclingKey={brandId}
+          transition={150}
           onError={() => setImgError(true)}
         />
       </View>
@@ -717,7 +719,7 @@ interface CategoryBrandsGridProps {
   onViewAll?: () => void;
 }
 
-export const CategoryBrandsGrid: React.FC<CategoryBrandsGridProps> = ({
+const CategoryBrandsGridBase: React.FC<CategoryBrandsGridProps> = ({
   brands,
   title,
   subtitle,
@@ -818,6 +820,8 @@ export const CategoryBrandsGrid: React.FC<CategoryBrandsGridProps> = ({
     </View>
   );
 };
+
+export const CategoryBrandsGrid = memo(CategoryBrandsGridBase);
 
 const styles = StyleSheet.create({
   container: {

@@ -34,7 +34,6 @@ export const AnoshLogo: React.FC<AnoshLogoProps> = ({
               height: boxDim,
               borderRadius: logoRadius,
             },
-            onDarkBg ? { backgroundColor: '#FFFFFF', padding: 2 } : undefined,
           ]}
         >
           <Image

@@ -1,10 +1,10 @@
-import React, { memo, useRef, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { SpringPop } from './Motion';
+import { isReduceMotionEnabled, SpringPop } from './Motion';
 import { RiyalPrice } from './RiyalPrice';
-import { useApp } from '../context/AppContext';
+import { useCartWishlistLookup } from '../context/AppContext';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuthPrompt } from '../navigation/AuthPromptContext';
 import { useTheme } from '../theme/ThemeContext';
@@ -34,12 +34,18 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
   const { colors, isDark } = useTheme();
   const { t, getProductCopy } = useLanguage();
   const { requireAuth } = useAuthPrompt();
-  const { cart, addToCart, updateCartQuantity, toggleWishlist, isWishlisted } =
-    useApp();
+  const {
+    cartByKeyMap,
+    wishlistSet,
+    addToCart,
+    updateCartQuantity,
+    toggleWishlist,
+  } = useCartWishlistLookup();
   const [addPulse, setAddPulse] = useState(0);
   const cardScale = useRef(new Animated.Value(1)).current;
 
   const animateCard = (toValue: number) => {
+    if (isReduceMotionEnabled()) return;
     Animated.spring(cardScale, {
       toValue,
       speed: 30,
@@ -48,15 +54,19 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
     }).start();
   };
 
-  const variation = findVariation(product, undefined, preferredBrand);
-  const stockMeta = getStockMeta(variation.stock);
-  const saved = isWishlisted(product.id);
-  const outOfStock = variation.stock <= 0;
-  const copy = getProductCopy(product);
-
-  const cartEntry = cart.find(
-    (c) => c.productId === product.id && c.variationId === variation.id,
+  const variation = useMemo(
+    () => findVariation(product, undefined, preferredBrand),
+    [product, preferredBrand],
   );
+  const stockMeta = useMemo(
+    () => getStockMeta(variation.stock),
+    [variation.stock],
+  );
+  const saved = wishlistSet.has(product.id);
+  const outOfStock = variation.stock <= 0;
+  const copy = useMemo(() => getProductCopy(product), [getProductCopy, product]);
+
+  const cartEntry = cartByKeyMap.get(`${product.id}\0${variation.id}`);
 
   const discountPct =
     variation.originalPrice && variation.originalPrice > variation.price
@@ -130,6 +140,8 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
             source={resolveMediaSource(product.imageKey, product.imageUrl)}
             style={styles.image}
             contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={product.id}
           />
 
           {topLeftBadge ? (

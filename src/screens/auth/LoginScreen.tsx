@@ -212,6 +212,14 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
     videoPlayer.play();
   });
 
+  useEffect(() => {
+    if (isFocused) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [isFocused, player]);
+
   const switchMode = (nextMode: AuthMode) => {
     if (nextMode === mode) return;
     triggerLayoutEase();

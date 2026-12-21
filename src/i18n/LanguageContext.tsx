@@ -49,22 +49,21 @@ const LanguageContext = createContext<LanguageContextValue | undefined>(
   undefined,
 );
 
+const INTERPOLATION_REGEX = /\{\{\s*(\w+)\s*\}\}/g;
+
 export function translateKey(
   language: AppLanguage,
   key: TranslationKey,
   params?: Record<string, string | number>,
 ): string {
   const table = language === 'ar' ? AR_STRINGS : EN_STRINGS;
-  let template: string = table[key] ?? EN_STRINGS[key] ?? key;
-  if (params) {
-    for (const [paramKey, paramValue] of Object.entries(params)) {
-      template = template.replace(
-        new RegExp(`{{\\s*${paramKey}\\s*}}`, 'g'),
-        String(paramValue),
-      );
-    }
-  }
-  return template;
+  const template: string = table[key] ?? EN_STRINGS[key] ?? key;
+  if (!params) return template;
+  return template.replace(INTERPOLATION_REGEX, (match, paramKey: string) =>
+    Object.prototype.hasOwnProperty.call(params, paramKey)
+      ? String(params[paramKey])
+      : match,
+  );
 }
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({

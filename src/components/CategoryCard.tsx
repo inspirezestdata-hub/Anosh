@@ -10,6 +10,7 @@ import { ImageKey, Product, ProductCategory, StoreCategoryMeta } from '../types'
 import { IMAGE_REGISTRY } from '../utils/imageRegistry';
 
 interface CategoryCardProps {
+  id: ProductCategory;
   title: string;
   countLabel: string;
   iconName: keyof typeof Ionicons.glyphMap;
@@ -17,7 +18,7 @@ interface CategoryCardProps {
   active?: boolean;
   compact?: boolean;
   accessibilityLabel: string;
-  onPress: () => void;
+  onSelect: (category: ProductCategory) => void;
 }
 
 interface CategoryConfigItem {
@@ -79,6 +80,7 @@ export const CATEGORY_CARDS: readonly CategoryConfigItem[] = [
 ] as const;
 
 const CategoryCardBase: React.FC<CategoryCardProps> = ({
+  id,
   title,
   countLabel,
   iconName,
@@ -86,7 +88,7 @@ const CategoryCardBase: React.FC<CategoryCardProps> = ({
   active = false,
   compact = false,
   accessibilityLabel,
-  onPress,
+  onSelect,
 }) => {
   const { colors, isDark } = useTheme();
 
@@ -94,7 +96,7 @@ const CategoryCardBase: React.FC<CategoryCardProps> = ({
     <AnimatedPressable
       scaleTo={0.96}
       containerStyle={styles.cardFlex}
-      onPress={onPress}
+      onPress={() => onSelect(id)}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       accessibilityLabel={accessibilityLabel}
@@ -120,6 +122,8 @@ const CategoryCardBase: React.FC<CategoryCardProps> = ({
           source={IMAGE_REGISTRY[imageKey] ?? IMAGE_REGISTRY['product-water-20l']}
           style={styles.image}
           contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={imageKey}
         />
 
         <View
@@ -183,7 +187,7 @@ const DEFAULT_ICON_BY_ID: Record<ProductCategory, keyof typeof Ionicons.glyphMap
   offers: 'pricetag',
 };
 
-export const CategoryCardGrid: React.FC<CategoryCardGridProps> = ({
+const CategoryCardGridBase: React.FC<CategoryCardGridProps> = ({
   products,
   categories,
   selectedCategory = 'all',
@@ -249,6 +253,7 @@ export const CategoryCardGrid: React.FC<CategoryCardGridProps> = ({
             return (
               <CategoryCard
                 key={item.id}
+                id={item.id}
                 title={item.title}
                 countLabel={`${count}`}
                 iconName={item.iconName}
@@ -256,7 +261,7 @@ export const CategoryCardGrid: React.FC<CategoryCardGridProps> = ({
                 active={selectedCategory === item.id}
                 compact={compact}
                 accessibilityLabel={`${item.title}, ${count}`}
-                onPress={() => onSelectCategory(item.id)}
+                onSelect={onSelectCategory}
               />
             );
           })}
@@ -269,6 +274,8 @@ export const CategoryCardGrid: React.FC<CategoryCardGridProps> = ({
     </View>
   );
 };
+
+export const CategoryCardGrid = memo(CategoryCardGridBase);
 
 const styles = StyleSheet.create({
   gridWrap: {

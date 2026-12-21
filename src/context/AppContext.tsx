@@ -100,6 +100,16 @@ const GUEST_CART_KEY = '@anosh/guest_cart_v1';
 const MOCK_REMOVED_CACHE_KEY = '@anosh/store_mock_removed_v1';
 const STORE_CONTACT_CACHE_KEY = '@anosh/store_contact_v1';
 const STORE_BRANDS_CACHE_KEY = '@anosh/store_brands_v1';
+const STORE_CATALOG_CACHE_KEY = '@anosh/store_catalog_v1';
+
+interface CachedStoreCatalog {
+  mockRemoved: boolean;
+  products: Product[];
+  promoBanners: PromoBanner[];
+  launchBanners: PromoBanner[];
+  categories?: StoreCategoryMeta[];
+  waterVolumeCategories?: WaterVolumeCategory[];
+}
 
 const parseGuestCartItems = (raw: string | null): CartItem[] => {
   if (!raw) return [];
@@ -173,7 +183,6 @@ interface AppContextValue {
   notifications: OrderNotification[];
   unreadNotificationCount: number;
   recentSearches: string[];
-  toast: ToastMessage | null;
   dismissToast: () => void;
   showToast: (title: string, body?: string, tone?: 'blue' | 'red') => void;
   addRecentSearch: (query: string) => void;
@@ -256,6 +265,25 @@ interface AppContextValue {
   refreshData: () => Promise<void>;
 }
 
+interface ToastContextValue {
+  toast: ToastMessage | null;
+  dismissToast: () => void;
+}
+
+export interface CartWishlistContextValue {
+  cartByKeyMap: Map<string, CartItem>;
+  wishlistSet: Set<string>;
+  addToCart: (
+    productId: string,
+    variationId: string,
+    quantity?: number,
+  ) => ActionResult;
+  updateCartQuantity: (cartItemId: string, quantity: number) => void;
+  toggleWishlist: (productId: string) => void;
+}
+
+const ToastContext = createContext<ToastContextValue | undefined>(undefined);
+const CartWishlistContext = createContext<CartWishlistContextValue | undefined>(undefined);
 const AppContext = createContext<AppContextValue | undefined>(undefined);
 
 function formatFirebaseError(err: unknown, fallback: string): string {
@@ -401,8 +429,16 @@ function buildFallbackUserFromAuth(fbUser: FirebaseAuthUser): User {
   };
 }
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
+interface AppStateProviderProps {
+  children: React.ReactNode;
+  showToast: (title: string, body?: string, tone?: 'blue' | 'red') => void;
+  dismissToast: () => void;
+}
+
+const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
   children,
+  showToast,
+  dismissToast,
 }) => {
   const [authHydrated, setAuthHydrated] = useState(false);
   const [catalogHydrated, setCatalogHydrated] = useState(false);
@@ -432,7 +468,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [ordersHydrated, setOrdersHydrated] = useState(false);
   const [notifications, setNotifications] = useState<OrderNotification[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const notificationsEnabledRef = useRef<boolean>(true);
   const notifInitForUidRef = useRef<string | null>(null);
@@ -449,45 +484,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const bannersSnapLoadedRef = useRef<boolean>(false);
   const latestPromoBannersRef = useRef<PromoBanner[]>([]);
   const latestLaunchBannersRef = useRef<PromoBanner[]>([]);
+  const categoriesRef = useRef<StoreCategoryMeta[]>(DEFAULT_CATEGORIES);
+  const waterVolumesRef = useRef<WaterVolumeCategory[]>(waterVolumeCategories);
+  const recentSearchesLoadedRef = useRef<boolean>(false);
 
-  // Load persisted recent searches from AsyncStorage
-  useEffect(() => {
-    AsyncStorage.getItem(RECENT_SEARCHES_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-          setRecentSearches(parsed.filter((s): s is string => typeof s === 'string'));
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const productMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
+
+  const cartByKeyMap = useMemo(() => {
+    const map = new Map<string, CartItem>();
+    for (const item of cart) {
+      map.set(`${item.productId}\0${item.variationId}`, item);
+    }
+    return map;
+  }, [cart]);
+
+  const wishlistSet = useMemo(() => new Set<string>(wishlist), [wishlist]);
+
+  const stateRef = useRef({
+    fbUser,
+    currentUser,
+    products,
+    productMap,
+    cart,
+    cartByKeyMap,
+    wishlistSet,
+    addresses,
+    orders,
+    notifications,
+  });
+  stateRef.current = {
+    fbUser,
+    currentUser,
+    products,
+    productMap,
+    cart,
+    cartByKeyMap,
+    wishlistSet,
+    addresses,
+    orders,
+    notifications,
+  };
+  categoriesRef.current = categories;
+  waterVolumesRef.current = waterVolumeCategories;
 
   useEffect(() => {
+    if (!recentSearchesLoadedRef.current) return;
     AsyncStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recentSearches)).catch(
       () => {},
     );
   }, [recentSearches]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3200);
-    return () => clearTimeout(timer);
-  }, [toast]);
-
-  const showToast = useCallback(
-    (title: string, body?: string, tone: 'blue' | 'red' = 'blue') => {
-      setToast({
-        id: `toast-${Date.now()}-${Math.random()}`,
-        title,
-        body,
-        tone,
-      });
-    },
-    [],
-  );
-
-  const dismissToast = useCallback(() => setToast(null), []);
 
   // Subscribe to public Firestore collections (categories, products, banners, store settings)
   useEffect(() => {
@@ -496,31 +547,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     let bannersLoaded = false;
     let unsubscribed = false;
 
+    const persistCatalogSnapshot = (
+      mockRemoved: boolean,
+      nextProducts: Product[],
+      nextPromos: PromoBanner[],
+      nextLaunches: PromoBanner[],
+    ) => {
+      const payload: CachedStoreCatalog = {
+        mockRemoved,
+        products: nextProducts,
+        promoBanners: nextPromos,
+        launchBanners: nextLaunches,
+        categories: categoriesRef.current,
+        waterVolumeCategories: waterVolumesRef.current,
+      };
+      AsyncStorage.setItem(STORE_CATALOG_CACHE_KEY, JSON.stringify(payload)).catch(
+        () => {},
+      );
+    };
+
     const finalizeInitialCatalog = () => {
       if (unsubscribed) return;
       if (settingsLoaded && productsLoaded && bannersLoaded) {
-        if (storeMockRemovedRef.current) {
-          setProducts(latestProductsSnapRef.current);
-          setPromoBanners(latestPromoBannersRef.current);
-          setLaunchBanners(latestLaunchBannersRef.current);
-        } else {
-          setProducts(
-            latestProductsSnapRef.current.length > 0
-              ? latestProductsSnapRef.current
-              : INITIAL_PRODUCTS,
-          );
-          setPromoBanners(
-            latestPromoBannersRef.current.length > 0
-              ? latestPromoBannersRef.current
-              : PROMO_BANNERS,
-          );
-          setLaunchBanners(
-            latestLaunchBannersRef.current.length > 0
-              ? latestLaunchBannersRef.current
-              : LAUNCH_BANNERS,
-          );
-        }
+        const nextProducts = storeMockRemovedRef.current
+          ? latestProductsSnapRef.current
+          : latestProductsSnapRef.current.length > 0
+            ? latestProductsSnapRef.current
+            : INITIAL_PRODUCTS;
+        const nextPromos = storeMockRemovedRef.current
+          ? latestPromoBannersRef.current
+          : latestPromoBannersRef.current.length > 0
+            ? latestPromoBannersRef.current
+            : PROMO_BANNERS;
+        const nextLaunches = storeMockRemovedRef.current
+          ? latestLaunchBannersRef.current
+          : latestLaunchBannersRef.current.length > 0
+            ? latestLaunchBannersRef.current
+            : LAUNCH_BANNERS;
+
+        setProducts(nextProducts);
+        setPromoBanners(nextPromos);
+        setLaunchBanners(nextLaunches);
         setCatalogHydrated(true);
+        persistCatalogSnapshot(
+          storeMockRemovedRef.current,
+          nextProducts,
+          nextPromos,
+          nextLaunches,
+        );
       }
     };
 
@@ -529,42 +603,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!unsubscribed) {
         setCatalogHydrated(true);
       }
-    }, 4000);
+    }, 3500);
 
-    AsyncStorage.getItem(MOCK_REMOVED_CACHE_KEY)
-      .then((val) => {
-        if (val === 'true') {
+    AsyncStorage.multiGet([
+      RECENT_SEARCHES_KEY,
+      MOCK_REMOVED_CACHE_KEY,
+      STORE_CONTACT_CACHE_KEY,
+      STORE_BRANDS_CACHE_KEY,
+      STORE_CATALOG_CACHE_KEY,
+    ])
+      .then((entries) => {
+        if (unsubscribed) return;
+        const cache = new Map(entries);
+
+        const rawSearches = cache.get(RECENT_SEARCHES_KEY);
+        recentSearchesLoadedRef.current = true;
+        if (rawSearches) {
+          try {
+            const parsed = JSON.parse(rawSearches) as unknown;
+            if (Array.isArray(parsed)) {
+              setRecentSearches(
+                parsed.filter((s): s is string => typeof s === 'string'),
+              );
+            }
+          } catch {}
+        }
+
+        const cachedMockRemoved = cache.get(MOCK_REMOVED_CACHE_KEY) === 'true';
+        if (cachedMockRemoved && !settingsLoaded) {
           storeMockRemovedRef.current = true;
         }
-      })
-      .catch(() => {});
 
-    AsyncStorage.getItem(STORE_CONTACT_CACHE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as Partial<StoreContactInfo>;
-        const callNumber =
-          typeof parsed.callNumber === 'string' && parsed.callNumber.trim()
-            ? parsed.callNumber.trim()
-            : DEFAULT_STORE_CALL_NUMBER;
-        const whatsappNumber =
-          typeof parsed.whatsappNumber === 'string' &&
-          parsed.whatsappNumber.trim()
-            ? parsed.whatsappNumber.trim()
-            : DEFAULT_STORE_WHATSAPP_NUMBER;
-        setStoreContact({ callNumber, whatsappNumber });
-      })
-      .catch(() => {});
+        const rawContact = cache.get(STORE_CONTACT_CACHE_KEY);
+        if (rawContact) {
+          try {
+            const parsed = JSON.parse(rawContact) as Partial<StoreContactInfo>;
+            const callNumber =
+              typeof parsed.callNumber === 'string' && parsed.callNumber.trim()
+                ? parsed.callNumber.trim()
+                : DEFAULT_STORE_CALL_NUMBER;
+            const whatsappNumber =
+              typeof parsed.whatsappNumber === 'string' &&
+              parsed.whatsappNumber.trim()
+                ? parsed.whatsappNumber.trim()
+                : DEFAULT_STORE_WHATSAPP_NUMBER;
+            setStoreContact({ callNumber, whatsappNumber });
+          } catch {}
+        }
 
-    AsyncStorage.getItem(STORE_BRANDS_CACHE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBrands(sanitizeStoreBrandList(parsed));
+        const rawBrands = cache.get(STORE_BRANDS_CACHE_KEY);
+        if (rawBrands) {
+          try {
+            const parsed = JSON.parse(rawBrands) as unknown;
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setBrands(sanitizeStoreBrandList(parsed));
+            }
+          } catch {}
+        }
+
+        const rawCatalog = cache.get(STORE_CATALOG_CACHE_KEY);
+        if (
+          rawCatalog &&
+          !(settingsLoaded && productsLoaded && bannersLoaded)
+        ) {
+          try {
+            const parsed = JSON.parse(rawCatalog) as Partial<CachedStoreCatalog>;
+            if (
+              Array.isArray(parsed.products) &&
+              (parsed.mockRemoved === true || parsed.products.length > 0)
+            ) {
+              if (!settingsLoaded) {
+                storeMockRemovedRef.current = Boolean(parsed.mockRemoved);
+              }
+              if (!productsSnapLoadedRef.current) {
+                setProducts(parsed.products);
+              }
+              if (!bannersSnapLoadedRef.current) {
+                if (Array.isArray(parsed.promoBanners)) {
+                  setPromoBanners(parsed.promoBanners);
+                }
+                if (Array.isArray(parsed.launchBanners)) {
+                  setLaunchBanners(parsed.launchBanners);
+                }
+              }
+              if (
+                Array.isArray(parsed.categories) &&
+                parsed.categories.length > 0
+              ) {
+                setCategories(parsed.categories);
+              }
+              if (
+                Array.isArray(parsed.waterVolumeCategories) &&
+                parsed.waterVolumeCategories.length > 0
+              ) {
+                setWaterVolumeCategories(parsed.waterVolumeCategories);
+              }
+              setCatalogHydrated(true);
+            }
+          } catch {}
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        recentSearchesLoadedRef.current = true;
+      });
 
     const unsubSettings = onSnapshot(
       doc(firestoreDb, 'settings', 'store'),
@@ -1054,7 +1195,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const refreshData = useCallback(async () => {
     try {
-      const uid = fbUser?.uid ?? firebaseAuth.currentUser?.uid;
+      const uid = stateRef.current.fbUser?.uid ?? firebaseAuth.currentUser?.uid;
       const [settingsSnap, waterVolSnap, brandsSnap, catSnap, prodSnap, banSnap, addrSnap] = await Promise.all([
         getDoc(doc(firestoreDb, 'settings', 'store')).catch(() => null),
         getDoc(doc(firestoreDb, 'settings', 'waterVolumes')).catch(() => null),
@@ -1136,7 +1277,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // Keep live in-memory snapshot if pull refresh fails
     }
-  }, [fbUser]);
+  }, []);
 
   const login = useCallback(
     async (email: string, password: string): Promise<ActionResult<User>> => {
@@ -1589,10 +1730,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         isDefault?: boolean;
       },
     ): Promise<ActionResult<DeliveryAddress>> => {
-      const uid = fbUser?.uid ?? currentUser?.id;
+      const { fbUser: activeFb, currentUser: user, addresses: curAddresses } =
+        stateRef.current;
+      const uid = activeFb?.uid ?? user?.id;
       if (!uid) return { ok: false, error: 'Please sign in first.' };
 
-      const shouldBeDefault = input.isDefault || addresses.length === 0;
+      const shouldBeDefault = input.isDefault || curAddresses.length === 0;
       const baseAddress: DeliveryAddress = {
         ...input,
         id: `addr-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -1613,7 +1756,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         const batch = writeBatch(firestoreDb);
         if (shouldBeDefault) {
-          for (const existing of addresses) {
+          for (const existing of curAddresses) {
             if (existing.isDefault) {
               batch.update(doc(firestoreDb, 'users', uid, 'addresses', existing.id), {
                 isDefault: false,
@@ -1647,7 +1790,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, error: errorMsg };
       }
     },
-    [fbUser, currentUser, addresses, showToast, uploadLocalPhotoIfNeeded],
+    [showToast, uploadLocalPhotoIfNeeded],
   );
 
   const updateAddress = useCallback(
@@ -1655,7 +1798,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       addressId: string,
       input: Partial<Omit<DeliveryAddress, 'id' | 'userId'>>,
     ): Promise<ActionResult> => {
-      const uid = fbUser?.uid ?? currentUser?.id;
+      const { fbUser: activeFb, currentUser: user } = stateRef.current;
+      const uid = activeFb?.uid ?? user?.id;
       if (!uid) return { ok: false, error: 'Please sign in first.' };
 
       try {
@@ -1708,15 +1852,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, error: errorMsg };
       }
     },
-    [fbUser, currentUser, showToast, uploadLocalPhotoIfNeeded],
+    [showToast, uploadLocalPhotoIfNeeded],
   );
 
   const deleteAddress = useCallback(
     async (addressId: string) => {
-      const uid = fbUser?.uid ?? currentUser?.id;
+      const { fbUser: activeFb, currentUser: user, addresses: curAddresses } =
+        stateRef.current;
+      const uid = activeFb?.uid ?? user?.id;
       if (!uid) return;
-      const previous = addresses;
-      const remaining = addresses
+      const previous = curAddresses;
+      const remaining = curAddresses
         .filter((a) => a.id !== addressId)
         .map((a, idx, arr) =>
           !arr.some((x) => x.isDefault) && idx === 0
@@ -1728,7 +1874,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const batch = writeBatch(firestoreDb);
         batch.delete(doc(firestoreDb, 'users', uid, 'addresses', addressId));
-        if (remaining.length > 0 && !addresses.filter((a) => a.id !== addressId).some((a) => a.isDefault)) {
+        if (remaining.length > 0 && !curAddresses.filter((a) => a.id !== addressId).some((a) => a.isDefault)) {
           batch.update(doc(firestoreDb, 'users', uid, 'addresses', remaining[0].id), {
             isDefault: true,
           });
@@ -1744,20 +1890,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
     },
-    [fbUser, currentUser, addresses, showToast],
+    [showToast],
   );
 
   const setDefaultAddress = useCallback(
     async (addressId: string) => {
-      const uid = fbUser?.uid ?? currentUser?.id;
+      const { fbUser: activeFb, currentUser: user, addresses: curAddresses } =
+        stateRef.current;
+      const uid = activeFb?.uid ?? user?.id;
       if (!uid) return;
-      const previous = addresses;
+      const previous = curAddresses;
       setAddresses((prev) =>
         prev.map((a) => ({ ...a, isDefault: a.id === addressId })),
       );
       try {
         const batch = writeBatch(firestoreDb);
-        for (const a of addresses) {
+        for (const a of curAddresses) {
           batch.update(doc(firestoreDb, 'users', uid, 'addresses', a.id), {
             isDefault: a.id === addressId,
           });
@@ -1773,12 +1921,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
     },
-    [fbUser, currentUser, addresses, showToast],
+    [showToast],
   );
 
   const addToCart = useCallback(
     (productId: string, variationId: string, quantity = 1): ActionResult => {
-      const product = products.find((p) => p.id === productId);
+      const { currentUser: user, productMap: pMap, cartByKeyMap: cMap } =
+        stateRef.current;
+      const product = pMap.get(productId);
       if (!product) return { ok: false, error: 'Product not found.' };
       const variation = findVariation(product, variationId);
       if (variation.stock <= 0) {
@@ -1786,9 +1936,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, error: 'This option is currently out of stock.' };
       }
 
-      const existing = cart.find(
-        (c) => c.productId === productId && c.variationId === variation.id,
-      );
+      const existing = cMap.get(`${productId}\0${variation.id}`);
       const currentQty = existing?.quantity ?? 0;
       const nextQty = Math.min(variation.stock, currentQty + quantity);
 
@@ -1805,9 +1953,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         quantity: nextQty,
       };
 
-      if (currentUser) {
+      if (user) {
         setDoc(
-          doc(firestoreDb, 'users', currentUser.id, 'cart', cartId),
+          doc(firestoreDb, 'users', user.id, 'cart', cartId),
           nextItem,
         ).catch(() => {});
       } else {
@@ -1827,15 +1975,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return { ok: true };
     },
-    [currentUser, products, cart, showToast],
+    [showToast],
   );
 
   const updateCartQuantity = useCallback(
     (cartItemId: string, quantity: number) => {
+      const { currentUser: user, cart: curCart, productMap: pMap } =
+        stateRef.current;
       if (quantity <= 0) {
-        if (currentUser) {
+        if (user) {
           deleteDoc(
-            doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
+            doc(firestoreDb, 'users', user.id, 'cart', cartItemId),
           ).catch(() => {});
         } else {
           setCart((prev) => {
@@ -1846,15 +1996,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         return;
       }
-      const target = cart.find((c) => c.id === cartItemId);
+      const target = curCart.find((c) => c.id === cartItemId);
       if (!target) return;
-      const prod = products.find((p) => p.id === target.productId);
+      const prod = pMap.get(target.productId);
       const variation = prod ? findVariation(prod, target.variationId) : null;
       const capped = variation ? Math.min(variation.stock, quantity) : quantity;
 
-      if (currentUser) {
+      if (user) {
         updateDoc(
-          doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
+          doc(firestoreDb, 'users', user.id, 'cart', cartItemId),
           { quantity: capped },
         ).catch(() => {});
       } else {
@@ -1867,49 +2017,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     },
-    [currentUser, cart, products],
+    [],
   );
 
-  const removeFromCart = useCallback(
-    (cartItemId: string) => {
-      if (currentUser) {
-        deleteDoc(
-          doc(firestoreDb, 'users', currentUser.id, 'cart', cartItemId),
-        ).catch(() => {});
-      } else {
-        setCart((prev) => {
-          const next = prev.filter((c) => c.id !== cartItemId);
-          persistGuestCart(next);
-          return next;
-        });
-      }
-    },
-    [currentUser],
-  );
+  const removeFromCart = useCallback((cartItemId: string) => {
+    const user = stateRef.current.currentUser;
+    if (user) {
+      deleteDoc(
+        doc(firestoreDb, 'users', user.id, 'cart', cartItemId),
+      ).catch(() => {});
+    } else {
+      setCart((prev) => {
+        const next = prev.filter((c) => c.id !== cartItemId);
+        persistGuestCart(next);
+        return next;
+      });
+    }
+  }, []);
 
   const clearCart = useCallback(() => {
-    if (cart.length === 0) return;
-    if (currentUser) {
+    const { currentUser: user, cart: curCart } = stateRef.current;
+    if (curCart.length === 0) return;
+    if (user) {
       const batch = writeBatch(firestoreDb);
-      for (const item of cart) {
-        batch.delete(doc(firestoreDb, 'users', currentUser.id, 'cart', item.id));
+      for (const item of curCart) {
+        batch.delete(doc(firestoreDb, 'users', user.id, 'cart', item.id));
       }
       batch.commit().catch(() => {});
     } else {
       setCart([]);
       persistGuestCart([]);
     }
-  }, [currentUser, cart]);
+  }, []);
 
   const toggleWishlist = useCallback(
     (productId: string) => {
-      if (!currentUser) {
+      const { currentUser: user, productMap: pMap, wishlistSet: wSet } =
+        stateRef.current;
+      if (!user) {
         showToast('Sign In Required', 'Sign in to save favourite items.', 'red');
         return;
       }
-      const prod = products.find((p) => p.id === productId);
-      const exists = wishlist.includes(productId);
-      const ref = doc(firestoreDb, 'users', currentUser.id, 'wishlist', productId);
+      const prod = pMap.get(productId);
+      const exists = wSet.has(productId);
+      const ref = doc(firestoreDb, 'users', user.id, 'wishlist', productId);
       if (exists) {
         deleteDoc(ref).catch(() => {});
         if (prod) showToast('Removed from Wishlist', prod.name, 'red');
@@ -1918,28 +2069,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         if (prod) showToast('Saved to Wishlist', prod.name);
       }
     },
-    [currentUser, products, wishlist, showToast],
+    [showToast],
   );
 
   const isWishlisted = useCallback(
-    (productId: string) => wishlist.includes(productId),
-    [wishlist],
+    (productId: string) => wishlistSet.has(productId),
+    [wishlistSet],
   );
 
   const moveWishlistToCart = useCallback(
     (productId: string) => {
-      if (!currentUser) return;
-      const prod = products.find((p) => p.id === productId);
+      const { currentUser: user, productMap: pMap } = stateRef.current;
+      if (!user) return;
+      const prod = pMap.get(productId);
       if (!prod) return;
       const variation = findVariation(prod);
       const res = addToCart(prod.id, variation.id, 1);
       if (res.ok) {
         deleteDoc(
-          doc(firestoreDb, 'users', currentUser.id, 'wishlist', productId),
+          doc(firestoreDb, 'users', user.id, 'wishlist', productId),
         ).catch(() => {});
       }
     },
-    [currentUser, products, addToCart],
+    [addToCart],
   );
 
   const placeOrder = useCallback(
@@ -1951,20 +2103,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       deliverySpeed?: DeliverySpeed;
       addressId: string;
     }): Promise<ActionResult<Order>> => {
-      if (!currentUser) {
+      const {
+        currentUser: user,
+        cart: curCart,
+        products: curProducts,
+        addresses: curAddresses,
+      } = stateRef.current;
+      if (!user) {
         return { ok: false, error: 'Sign in required to place an order.' };
       }
-      if (cart.length === 0) {
+      if (curCart.length === 0) {
         return { ok: false, error: 'Your cart is empty.' };
       }
       const speed: DeliverySpeed = input.deliverySpeed ?? 'standard';
-      const totals = calculateCartTotals(cart, products, speed);
+      const totals = calculateCartTotals(curCart, curProducts, speed);
       const minOrderErr = validateMinimumOrder(totals.subtotal);
       if (minOrderErr) {
         showToast('Minimum Order Required', minOrderErr, 'red');
         return { ok: false, error: minOrderErr };
       }
-      const address = addresses.find((a) => a.id === input.addressId);
+      const address = curAddresses.find((a) => a.id === input.addressId);
       if (!address) {
         return { ok: false, error: 'Please select a valid delivery address.' };
       }
@@ -1994,7 +2152,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           deliveryNotes: input.deliveryNotes,
           deliverySpeed: speed,
           address,
-          items: cart.map((c) => ({
+          items: curCart.map((c) => ({
             productId: c.productId,
             variationId: c.variationId,
             quantity: c.quantity,
@@ -2016,7 +2174,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, error: errorMsg };
       }
     },
-    [currentUser, cart, products, addresses, showToast],
+    [showToast],
   );
 
   const cancelOrder = useCallback(
@@ -2075,12 +2233,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const reorder = useCallback(
     (orderId: string): ActionResult => {
-      const order = orders.find((o) => o.id === orderId);
+      const { orders: curOrders, productMap: pMap } = stateRef.current;
+      const order = curOrders.find((o) => o.id === orderId);
       if (!order) return { ok: false, error: 'Order not found.' };
 
       let addedAny = false;
       for (const item of order.items) {
-        const prod = products.find((p) => p.id === item.productId);
+        const prod = pMap.get(item.productId);
         if (!prod) continue;
         const variation = findVariation(prod, item.variationId);
         if (variation.stock > 0) {
@@ -2096,68 +2255,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       showToast('Items Added to Cart', `Reordered from ${order.orderNumber}`);
       return { ok: true };
     },
-    [orders, products, addToCart, showToast],
+    [addToCart, showToast],
   );
 
-  const markNotificationRead = useCallback(
-    (notificationId: string) => {
-      if (!currentUser) return;
-      updateDoc(
-        doc(
-          firestoreDb,
-          'users',
-          currentUser.id,
-          'notifications',
-          notificationId,
-        ),
-        { read: true },
-      ).catch(() => {});
-    },
-    [currentUser],
-  );
+  const markNotificationRead = useCallback((notificationId: string) => {
+    const user = stateRef.current.currentUser;
+    if (!user) return;
+    updateDoc(
+      doc(
+        firestoreDb,
+        'users',
+        user.id,
+        'notifications',
+        notificationId,
+      ),
+      { read: true },
+    ).catch(() => {});
+  }, []);
 
   const markAllNotificationsRead = useCallback(() => {
-    if (!currentUser || notifications.length === 0) return;
+    const { currentUser: user, notifications: curNotifications } =
+      stateRef.current;
+    if (!user || curNotifications.length === 0) return;
     const batch = writeBatch(firestoreDb);
-    for (const n of notifications) {
+    let hasUnread = false;
+    for (const n of curNotifications) {
       if (!n.read) {
+        hasUnread = true;
         batch.update(
-          doc(firestoreDb, 'users', currentUser.id, 'notifications', n.id),
+          doc(firestoreDb, 'users', user.id, 'notifications', n.id),
           { read: true },
         );
       }
     }
-    batch.commit().catch(() => {});
-  }, [currentUser, notifications]);
+    if (hasUnread) {
+      batch.commit().catch(() => {});
+    }
+  }, []);
 
-  const deleteNotification = useCallback(
-    (notificationId: string) => {
-      if (!currentUser) return;
-      deleteDoc(
-        doc(
-          firestoreDb,
-          'users',
-          currentUser.id,
-          'notifications',
-          notificationId,
-        ),
-      ).catch(() => {});
-    },
-    [currentUser],
-  );
+  const deleteNotification = useCallback((notificationId: string) => {
+    const user = stateRef.current.currentUser;
+    if (!user) return;
+    deleteDoc(
+      doc(
+        firestoreDb,
+        'users',
+        user.id,
+        'notifications',
+        notificationId,
+      ),
+    ).catch(() => {});
+  }, []);
 
   const clearReadNotifications = useCallback(() => {
-    if (!currentUser || notifications.length === 0) return;
-    const readItems = notifications.filter((n) => n.read);
+    const { currentUser: user, notifications: curNotifications } =
+      stateRef.current;
+    if (!user || curNotifications.length === 0) return;
+    const readItems = curNotifications.filter((n) => n.read);
     if (readItems.length === 0) return;
     const batch = writeBatch(firestoreDb);
     for (const n of readItems) {
       batch.delete(
-        doc(firestoreDb, 'users', currentUser.id, 'notifications', n.id),
+        doc(firestoreDb, 'users', user.id, 'notifications', n.id),
       );
     }
     batch.commit().catch(() => {});
-  }, [currentUser, notifications]);
+  }, []);
 
   const addRecentSearch = useCallback((queryText: string) => {
     const clean = queryText.trim();
@@ -2197,64 +2360,189 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [notifications],
   );
 
-  const value: AppContextValue = {
-    isHydrated,
-    currentUser,
-    categories,
-    brands,
-    storeContact,
-    waterVolumeCategories,
-    products,
-    promoBanners,
-    launchBanners,
-    addresses,
-    defaultAddress,
-    cart,
-    cartTotals,
-    isFirstOrderEligible,
-    wishlist,
-    orders,
-    notifications,
-    unreadNotificationCount,
-    recentSearches,
-    toast,
-    dismissToast,
-    showToast,
-    addRecentSearch,
-    clearRecentSearches,
-    login,
-    loginDemoUser,
-    register,
-    requestPasswordReset,
-    submitAccountRecoveryRequest,
-    logout,
-    updateProfile,
-    changePassword,
-    deleteAccount,
-    openPrivacyPolicy,
-    addAddress,
-    updateAddress,
-    deleteAddress,
-    setDefaultAddress,
-    addToCart,
-    updateCartQuantity,
-    removeFromCart,
-    clearCart,
-    toggleWishlist,
-    isWishlisted,
-    moveWishlistToCart,
-    placeOrder,
-    cancelOrder,
-    reorder,
-    markNotificationRead,
-    markAllNotificationsRead,
-    deleteNotification,
-    clearReadNotifications,
-    refreshData,
-  };
+  const cartWishlistValue = useMemo<CartWishlistContextValue>(
+    () => ({
+      cartByKeyMap,
+      wishlistSet,
+      addToCart,
+      updateCartQuantity,
+      toggleWishlist,
+    }),
+    [cartByKeyMap, wishlistSet, addToCart, updateCartQuantity, toggleWishlist],
+  );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  const value = useMemo<AppContextValue>(
+    () => ({
+      isHydrated,
+      currentUser,
+      categories,
+      brands,
+      storeContact,
+      waterVolumeCategories,
+      products,
+      promoBanners,
+      launchBanners,
+      addresses,
+      defaultAddress,
+      cart,
+      cartTotals,
+      isFirstOrderEligible,
+      wishlist,
+      orders,
+      notifications,
+      unreadNotificationCount,
+      recentSearches,
+      dismissToast,
+      showToast,
+      addRecentSearch,
+      clearRecentSearches,
+      login,
+      loginDemoUser,
+      register,
+      requestPasswordReset,
+      submitAccountRecoveryRequest,
+      logout,
+      updateProfile,
+      changePassword,
+      deleteAccount,
+      openPrivacyPolicy,
+      addAddress,
+      updateAddress,
+      deleteAddress,
+      setDefaultAddress,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      clearCart,
+      toggleWishlist,
+      isWishlisted,
+      moveWishlistToCart,
+      placeOrder,
+      cancelOrder,
+      reorder,
+      markNotificationRead,
+      markAllNotificationsRead,
+      deleteNotification,
+      clearReadNotifications,
+      refreshData,
+    }),
+    [
+      isHydrated,
+      currentUser,
+      categories,
+      brands,
+      storeContact,
+      waterVolumeCategories,
+      products,
+      promoBanners,
+      launchBanners,
+      addresses,
+      defaultAddress,
+      cart,
+      cartTotals,
+      isFirstOrderEligible,
+      wishlist,
+      orders,
+      notifications,
+      unreadNotificationCount,
+      recentSearches,
+      dismissToast,
+      showToast,
+      addRecentSearch,
+      clearRecentSearches,
+      login,
+      loginDemoUser,
+      register,
+      requestPasswordReset,
+      submitAccountRecoveryRequest,
+      logout,
+      updateProfile,
+      changePassword,
+      deleteAccount,
+      openPrivacyPolicy,
+      addAddress,
+      updateAddress,
+      deleteAddress,
+      setDefaultAddress,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      clearCart,
+      toggleWishlist,
+      isWishlisted,
+      moveWishlistToCart,
+      placeOrder,
+      cancelOrder,
+      reorder,
+      markNotificationRead,
+      markAllNotificationsRead,
+      deleteNotification,
+      clearReadNotifications,
+      refreshData,
+    ],
+  );
+
+  return (
+    <CartWishlistContext.Provider value={cartWishlistValue}>
+      <AppContext.Provider value={value}>{children}</AppContext.Provider>
+    </CartWishlistContext.Provider>
+  );
+});
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const showToast = useCallback(
+    (title: string, body?: string, tone: 'blue' | 'red' = 'blue') => {
+      setToast({
+        id: `toast-${Date.now()}-${Math.random()}`,
+        title,
+        body,
+        tone,
+      });
+    },
+    [],
+  );
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  const toastState = useMemo<ToastContextValue>(
+    () => ({ toast, dismissToast }),
+    [toast, dismissToast],
+  );
+
+  return (
+    <ToastContext.Provider value={toastState}>
+      <AppStateProvider showToast={showToast} dismissToast={dismissToast}>
+        {children}
+      </AppStateProvider>
+    </ToastContext.Provider>
+  );
 };
+
+export function useToast(): ToastContextValue {
+  const ctx = useContext(ToastContext);
+  if (!ctx) {
+    throw new Error('useToast must be used within AppProvider');
+  }
+  return ctx;
+}
+
+export function useCartWishlistLookup(): CartWishlistContextValue {
+  const ctx = useContext(CartWishlistContext);
+  if (!ctx) {
+    throw new Error('useCartWishlistLookup must be used within AppProvider');
+  }
+  return ctx;
+}
 
 export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);

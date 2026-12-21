@@ -13,7 +13,6 @@ import { CompositeScreenProps } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeScreen } from '../../components/SafeScreen';
-import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshLogo } from '../../components/AnoshLogo';
@@ -39,7 +38,6 @@ import {
   MainTabParamList,
   RootStackParamList,
 } from '../../types';
-import { IMAGE_REGISTRY } from '../../utils/imageRegistry';
 import {
   formatStoreTelUrl,
   formatStoreWhatsAppDigits,
@@ -174,24 +172,6 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               ]}
             >
           <View style={styles.profileRow}>
-            <View style={styles.avatarWrap}>
-              <Image
-                source={IMAGE_REGISTRY['profile-avatar']}
-                style={styles.avatarImg}
-                contentFit="cover"
-              />
-              <View
-                style={[
-                  styles.verifiedBadge,
-                  {
-                    backgroundColor: colors.primary,
-                    borderColor: colors.surface,
-                  },
-                ]}
-              >
-                <Ionicons name="checkmark" size={12} color="#FFFFFF" />
-              </View>
-            </View>
             <View style={styles.userInfo}>
               <Text style={[styles.userName, { color: colors.textPrimary }]}>
                 {currentUser.fullName}
@@ -1170,26 +1150,6 @@ const styles = StyleSheet.create({
   profileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-  },
-  avatarWrap: {
-    position: 'relative',
-  },
-  avatarImg: {
-    width: 72,
-    height: 72,
-    borderRadius: 99,
-  },
-  verifiedBadge: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 24,
-    height: 24,
-    borderRadius: 99,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   userInfo: {
     flex: 1,

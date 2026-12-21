@@ -135,6 +135,8 @@ export const WishlistScreen: React.FC<Props> = ({ navigation }) => {
                       source={resolveMediaSource(prod.imageKey, prod.imageUrl)}
                       style={styles.image}
                       contentFit="cover"
+                      cachePolicy="memory-disk"
+                      recyclingKey={prod.id}
                     />
                     <Pressable
                       onPress={() => toggleWishlist(prod.id)}

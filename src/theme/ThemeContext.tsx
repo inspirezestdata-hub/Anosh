@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { AccessibilityInfo } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AnoshPalette, DARK_PALETTE, LIGHT_PALETTE, ThemeMode } from './tokens';
@@ -51,14 +58,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, []);
 
-  const setThemeMode = (nextMode: ThemeMode) => {
+  const setThemeMode = useCallback((nextMode: ThemeMode) => {
     setMode(nextMode);
     AsyncStorage.setItem(THEME_STORAGE_KEY, nextMode).catch(() => {});
-  };
+  }, []);
 
-  const toggleThemeMode = () => {
-    setThemeMode(mode === 'light' ? 'dark' : 'light');
-  };
+  const toggleThemeMode = useCallback(() => {
+    setMode((prev) => {
+      const next: ThemeMode = prev === 'light' ? 'dark' : 'light';
+      AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch(() => {});
+      return next;
+    });
+  }, []);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
@@ -69,7 +80,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setThemeMode,
       toggleThemeMode,
     }),
-    [mode, reduceMotionEnabled],
+    [mode, reduceMotionEnabled, setThemeMode, toggleThemeMode],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

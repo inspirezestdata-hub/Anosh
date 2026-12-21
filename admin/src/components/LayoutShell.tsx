@@ -140,7 +140,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
             <img
               src="/images/anosh-logo.png"
               alt="Anosh logo"
-              className="h-9 w-9 rounded-xl bg-white object-contain p-0.5 shadow-sm"
+              className="h-9 w-9 rounded-xl object-contain"
             />
             <div className="min-w-0">
               <p className="font-display truncate text-base font-extrabold tracking-tight">
@@ -366,7 +366,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
                   <img
                     src="/images/anosh-logo.png"
                     alt="Anosh logo"
-                    className="h-8 w-8 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-contain p-0.5 dark:border-[#273552]"
+                    className="h-8 w-8 shrink-0 rounded-lg object-contain"
                   />
                   <span className="font-display truncate text-sm font-extrabold text-[#9E1B2A] dark:text-white">
                     {t('brandTitle')}

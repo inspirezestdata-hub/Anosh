@@ -203,16 +203,10 @@ const styles = StyleSheet.create({
   logoCard: {
     width: 108,
     height: 108,
-    borderRadius: 28,
-    backgroundColor: '#FFFFFF',
-    padding: 8,
+    borderRadius: 30,
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#070B16',
-    shadowOpacity: 0.28,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 10,
   },
   logoImage: {
     width: '100%',
