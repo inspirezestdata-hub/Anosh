@@ -6,7 +6,6 @@ import {
   PackagePlus,
   Phone,
   ShoppingBag,
-  Trash2,
   TrendingUp,
   Truck,
   Wallet,
@@ -26,6 +25,7 @@ export const DashboardView: React.FC = () => {
     language,
     revenueSeries,
     totalRevenue,
+    totalOrdersCount,
     activePipelineCount,
     deliveredOrdersCount,
     lowStockAlerts,
@@ -39,8 +39,7 @@ export const DashboardView: React.FC = () => {
     updatingOrderIds,
     updateOrderStatus,
     setSection,
-    mockDataSummary,
-    setRemoveMockModalOpen,
+    mockDataRemoved,
     storeContact,
     setStoreContactModalOpen,
   } = useAdmin();
@@ -64,7 +63,7 @@ export const DashboardView: React.FC = () => {
 
   const visibleLowStock = lowStockAlerts.filter((item) => {
     if (!normalizedQuery) return true;
-    return `${item.productName} ${item.variation.sku} ${item.variation.brand}`
+    return `${item.productName} ${item.productNameAr ?? ''} ${item.variation.sku} ${item.variation.brand}`
       .toLowerCase()
       .includes(normalizedQuery);
   });
@@ -117,29 +116,6 @@ export const DashboardView: React.FC = () => {
         </div>
       </div>
 
-      {mockDataSummary.hasAnyMockData ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FCA5A5] bg-[#FFF1F2] px-4 py-3 text-xs dark:border-[#7F1D2C] dark:bg-[#3B121D]">
-          <div className="min-w-0 flex-1 text-[#991B1B] dark:text-[#FECACA]">
-            <span className="font-extrabold">
-              {language === 'ar' ? 'البيانات التجريبية نشطة:' : 'Demo / Mock Data Active:'}
-            </span>{' '}
-            <span>
-              {mockDataSummary.mockOrderCount} mock orders,{' '}
-              {mockDataSummary.mockProductCount} sample products,{' '}
-              {mockDataSummary.mockBannerCount} sample banners &amp; chart baseline.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setRemoveMockModalOpen(true)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#7D1420]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{t('removeMockData')}</span>
-          </button>
-        </div>
-      ) : null}
-
       {/* 4 KPI Metric Cards */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
         {/* KPI 1: Revenue BD */}
@@ -160,7 +136,7 @@ export const DashboardView: React.FC = () => {
           <div className="mt-4 flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 font-bold text-[#166534] dark:bg-[#14532D] dark:text-[#BBF7D0]">
               <TrendingUp className="h-3 w-3" />
-              +18.4% vs prior 14d
+              {mockDataRemoved ? 'Live COD Revenue' : '+18.4% vs prior 14d'}
             </span>
             <svg width="64" height="20" viewBox="0 0 64 20" aria-hidden="true">
               <polyline
@@ -182,7 +158,7 @@ export const DashboardView: React.FC = () => {
                 {t('kpiOrders')}
               </p>
               <p className="font-display tabular-nums mt-1.5 text-2xl font-extrabold text-[#0F172A] dark:text-white">
-                {orders.length}{' '}
+                {totalOrdersCount}{' '}
                 <span className="text-sm font-semibold text-[#64748B] dark:text-[#94A3B8]">
                   ({activePipelineCount} active)
                 </span>
@@ -306,6 +282,7 @@ export const DashboardView: React.FC = () => {
                 cat.category === 'sparkling_water' ||
                 cat.category === 'still_water' ||
                 cat.category === 'juices' ||
+                cat.category === 'baby_care' ||
                 cat.category === 'tissue';
               return (
                 <div key={cat.category} className="space-y-1">
@@ -368,11 +345,15 @@ export const DashboardView: React.FC = () => {
                     <img
                       src={getImageUrl(alert.imageKey)}
                       alt={alert.productName}
+                      loading="lazy"
+                      decoding="async"
                       className="h-11 w-11 shrink-0 rounded-lg object-cover"
                     />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-[#0F172A] dark:text-white">
-                        {alert.productName}
+                        {language === 'ar' && alert.productNameAr
+                          ? alert.productNameAr
+                          : alert.productName}
                       </p>
                       <p className="truncate text-xs text-[#64748B] dark:text-[#94A3B8]">
                         {alert.variation.sku} • {alert.variation.sizeLabel}
@@ -440,6 +421,9 @@ export const DashboardView: React.FC = () => {
                       </p>
                       <p className="truncate font-semibold text-[#334155] dark:text-[#CBD5E1]">
                         {order.customerName} • {order.city}
+                      </p>
+                      <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {order.courierName}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
@@ -514,7 +498,7 @@ export const DashboardView: React.FC = () => {
                           {order.customerName}
                         </p>
                         <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                          {order.city}
+                          {order.city} • {order.courierName}
                         </p>
                       </td>
                       <td className="tabular-nums py-3 pr-3 font-bold text-[#0F172A] dark:text-white">

@@ -18,6 +18,11 @@ export interface OrderEmailAddress {
   customLabel?: string;
   recipientName?: string;
   phone?: string;
+  flatNo?: string;
+  houseBuilding?: string;
+  roadStreet?: string;
+  area?: string;
+  country?: string;
   street?: string;
   city?: string;
   postalCode?: string;
@@ -87,7 +92,7 @@ function escapeHtml(value: unknown): string {
 }
 
 function formatBhd(amount: number): string {
-  return `BD ${Number(amount || 0).toFixed(2)}`;
+  return `BD ${Number(amount || 0).toFixed(3)}`;
 }
 
 function formatOrderTimestamp(iso: string): string {
@@ -104,15 +109,83 @@ function formatOrderTimestamp(iso: string): string {
   });
 }
 
+export const BAHRAIN_COUNTRY = 'Kingdom of Bahrain';
+
+function formatFlatNoLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (/^(flat|apt|apartment|suite|unit|office|room|شقة)\b/i.test(clean)) {
+    return clean;
+  }
+  return `Flat no: ${clean}`;
+}
+
+function formatHouseBuildingLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (
+    /^(house|bldg|building|villa|tower|block|house\s*\/\s*building|منزل|بيت|مبنى|فيلا)\b/i.test(
+      clean,
+    )
+  ) {
+    return clean;
+  }
+  if (/^\d+[a-zA-Z]?$/.test(clean)) {
+    return `House / Building: ${clean}`;
+  }
+  return clean;
+}
+
+function formatRoadStreetLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (
+    /^(road|rd|street|st|ave|avenue|highway|way|lane|road\s*\/\s*street|طريق|شارع)\b/i.test(
+      clean,
+    )
+  ) {
+    return clean;
+  }
+  if (/^\d+[a-zA-Z]?$/.test(clean)) {
+    return `Road / Street: ${clean}`;
+  }
+  return clean;
+}
+
+export function formatOrderAddressLines(addr: OrderEmailAddress): string[] {
+  const flatLine = formatFlatNoLine(addr.flatNo);
+  const houseLine = formatHouseBuildingLine(addr.houseBuilding);
+  const roadLine = formatRoadStreetLine(addr.roadStreet);
+  const areaLine = String(addr.area ?? addr.city ?? '').trim();
+  const countryLine = String(addr.country ?? '').trim() || BAHRAIN_COUNTRY;
+
+  const hasStructured = Boolean(
+    flatLine || houseLine || roadLine || String(addr.area ?? '').trim(),
+  );
+
+  if (hasStructured) {
+    return [flatLine, houseLine, roadLine, areaLine, countryLine].filter(Boolean);
+  }
+
+  const legacyStreet = String(addr.street ?? '').trim();
+  const legacyCity = String(addr.city ?? '').trim();
+  return [
+    legacyStreet,
+    legacyCity && legacyCity.toLowerCase() !== legacyStreet.toLowerCase()
+      ? legacyCity
+      : '',
+    countryLine,
+  ].filter(Boolean);
+}
+
 function formatAddressBlock(addr: OrderEmailAddress): {
   label: string;
   lines: string[];
 } {
   const label = (addr.customLabel || addr.label || 'Delivery Address').trim();
+  const baseLines = formatOrderAddressLines(addr);
   const lines = [
-    addr.street,
-    addr.city,
-    addr.postalCode ? `Block / Code: ${addr.postalCode}` : undefined,
+    ...baseLines,
     addr.landmark ? `Landmark: ${addr.landmark}` : undefined,
   ].filter((part): part is string => Boolean(part && part.trim()));
   return { label, lines };
@@ -297,6 +370,7 @@ export function buildOrderEmailContent(order: NewOrderEmailPayload): {
 }
 
 async function deliverStoreAdminEmail(params: {
+  to?: string;
   fromLabel: string;
   subject: string;
   text: string;
@@ -304,7 +378,11 @@ async function deliverStoreAdminEmail(params: {
   replyTo?: string;
   logLabel: string;
 }): Promise<EmailSendResult> {
-  const to = (process.env.ORDER_NOTIFY_EMAIL || DEFAULT_ORDER_NOTIFY_EMAIL).trim();
+  const to = (
+    params.to ||
+    process.env.ORDER_NOTIFY_EMAIL ||
+    DEFAULT_ORDER_NOTIFY_EMAIL
+  ).trim();
   const { fromLabel, subject, text, html, replyTo, logLabel } = params;
 
   const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
@@ -537,5 +615,57 @@ export async function sendCancellationRequestAdminEmail(
     html,
     replyTo: req.customerEmail || undefined,
     logLabel: `CancelReq ${req.orderNumber}`,
+  });
+}
+
+/**
+ * Sends a 6-digit password reset OTP email to the customer's registered email address.
+ * Never throws.
+ */
+export async function sendPasswordResetOtpEmail(params: {
+  to: string;
+  name?: string;
+  otp: string;
+  expiresMinutes: number;
+}): Promise<EmailSendResult> {
+  const recipientName = (params.name || 'Customer').trim();
+  const subject = `${params.otp} is your Anosh password reset code`;
+  const text = [
+    `Hello ${recipientName},`,
+    ``,
+    `Your Anosh Trading password reset code is: ${params.otp}`,
+    ``,
+    `This code expires in ${params.expiresMinutes} minutes.`,
+    `If you did not request a password reset, you can safely ignore this email.`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <div style="background:#9e1b2a;padding:20px 24px;color:#ffffff;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;opacity:0.9;">Anosh Trading W.L.L</div>
+      <h1 style="margin:6px 0 0;font-size:20px;">Password Reset Code</h1>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">Hello <strong>${escapeHtml(recipientName)}</strong>,</p>
+      <p style="margin:0 0 16px;">Use the verification code below in the Anosh app to reset your password:</p>
+      <div style="margin:18px 0;padding:18px;border-radius:12px;background:#f1f5f9;border:1px solid #cbd5e1;text-align:center;">
+        <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#9e1b2a;font-family:monospace;">${escapeHtml(params.otp)}</span>
+      </div>
+      <p style="margin:0 0 8px;color:#475569;font-size:13px;">This code expires in <strong>${params.expiresMinutes} minutes</strong>.</p>
+      <p style="margin:0;color:#64748b;font-size:12px;">If you did not request a password reset, please ignore this email — your account password remains unchanged.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return deliverStoreAdminEmail({
+    to: params.to,
+    fromLabel: 'Anosh Trading',
+    subject,
+    text,
+    html,
+    logLabel: 'PasswordResetOTP',
   });
 }

@@ -33,6 +33,12 @@ yarn-error.*
 # local env files
 .env*.local
 credentials.json
+service-account*.json
+
+# legacy migration inputs & cached PII/hash dumps
+*.sql
+*.zip
+scripts/migration-cache/
 
 # typescript
 *.tsbuildinfo

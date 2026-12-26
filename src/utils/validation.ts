@@ -35,7 +35,7 @@ export function formatStoreWhatsAppDigits(rawPhone: string): string {
 }
 
 export function formatCurrency(amount: number): string {
-  return `BD ${amount.toFixed(2)}`;
+  return `BD ${amount.toFixed(3)}`;
 }
 
 export function validateEmail(email: string): string | null {

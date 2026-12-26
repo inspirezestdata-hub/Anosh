@@ -75,7 +75,7 @@ export function validateMinimumOrder(
 ): string | null {
   if (subtotal < minimumOrderAmount) {
     const remaining = Number(
-      Math.max(0, minimumOrderAmount - subtotal).toFixed(2),
+      Math.max(0, minimumOrderAmount - subtotal).toFixed(3),
     );
     return `Minimum order value is ${formatCurrency(minimumOrderAmount)}. Add ${formatCurrency(remaining)} more to complete your purchase.`;
   }
@@ -118,11 +118,11 @@ export function calculateCartTotals(
     }
   }
 
-  subtotal = Number(subtotal.toFixed(2));
-  savings = Number(savings.toFixed(2));
+  subtotal = Number(subtotal.toFixed(3));
+  savings = Number(savings.toFixed(3));
   const firstOrderDiscount =
     subtotal > 0 && isFirstOrderEligible
-      ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(2))
+      ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(3))
       : 0;
 
   const baseDeliveryFee =
@@ -131,11 +131,11 @@ export function calculateCartTotals(
       : STANDARD_DELIVERY_FEE;
   const expressFee =
     subtotal > 0 && deliverySpeed === 'fast' ? FAST_DELIVERY_FEE : 0;
-  const deliveryFee = Number((baseDeliveryFee + expressFee).toFixed(2));
+  const deliveryFee = Number((baseDeliveryFee + expressFee).toFixed(3));
 
   const amountForFreeDelivery = Math.max(
     0,
-    Number((FREE_DELIVERY_THRESHOLD - subtotal).toFixed(2)),
+    Number((FREE_DELIVERY_THRESHOLD - subtotal).toFixed(3)),
   );
   const freeDeliveryProgress = Math.min(
     1,
@@ -143,7 +143,7 @@ export function calculateCartTotals(
   );
   const total = Math.max(
     0,
-    Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(2)),
+    Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(3)),
   );
 
   return {
@@ -255,6 +255,7 @@ const CATEGORY_SEARCH_TERMS: Record<ProductCategory, string> = {
   juices: 'juices pressed fruit orange mango pomegranate nectar citrus',
   cakes_bakes: 'cakes bakes bakery croissant pastry muffin cookies',
   tissue: 'tissue facial tissues kitchen rolls paper towel',
+  baby_care: 'baby care diapers pants snuggy newborn small medium large xlarge',
   offers: 'anosh offers bundle combo deal discount value pack',
 };
 
@@ -300,6 +301,7 @@ export function filterAndSortProducts(
     if (query) {
       const haystack = [
         product.name,
+        product.nameAr ?? '',
         product.tagline,
         product.description,
         CATEGORY_SEARCH_TERMS[product.category],
@@ -527,7 +529,7 @@ export function buildOrderRecord(input: {
     paymentMethod: 'cash_on_delivery',
     subtotal: totals.subtotal,
     deliveryFee: totals.deliveryFee,
-    discount: Number(totals.savings.toFixed(2)),
+    discount: Number(totals.savings.toFixed(3)),
     firstOrderDiscount: totals.firstOrderDiscount,
     total: totals.total,
     status: 'accepted',
@@ -645,14 +647,15 @@ export function sanitizeStoreBrandList(rawItems: unknown[]): StoreBrandMeta[] {
 }
 
 /**
- * Resolves the ordered brand grid for a category by combining admin-managed brands with ad-hoc catalog product brands.
+ * Resolves the ordered brand selection grid strictly for `water` and `soft_drinks`.
+ * All other categories browse products directly without a brand selection screen.
  */
 export function getBrandsForCategory(
   category: ProductCategory | 'all',
   storeBrands: readonly StoreBrandMeta[],
   products: readonly Product[],
 ): StoreBrandMeta[] | undefined {
-  if (category === 'all') return undefined;
+  if (category !== 'water' && category !== 'soft_drinks') return undefined;
 
   const configured = storeBrands
     .filter((b) => b.category === category)
@@ -702,4 +705,191 @@ export function getBrandsForCategory(
 
   const combined = [...activeConfigured, ...discovered];
   return combined.length > 0 ? combined : undefined;
+}
+
+export interface SeededLocalizedProductCopy {
+  name: string;
+  tagline: string;
+  description: string;
+  badgeText?: string;
+}
+
+/**
+ * Resolves customer-facing product copy for the active language, prioritizing
+ * admin-entered `product.nameAr` over static seed fallbacks in Arabic mode.
+ */
+export function resolveLocalizedProductCopy(
+  language: 'en' | 'ar',
+  product: Product,
+  seededAr?: SeededLocalizedProductCopy,
+): {
+  name: string;
+  tagline: string;
+  description: string;
+  badgeText?: string;
+} {
+  if (language !== 'ar') {
+    return {
+      name: product.name,
+      tagline: product.tagline,
+      description: product.description,
+      badgeText: product.badgeText,
+    };
+  }
+  const customNameAr = product.nameAr?.trim();
+  return {
+    name: customNameAr || seededAr?.name || product.name,
+    tagline: seededAr?.tagline ?? product.tagline,
+    description: seededAr?.description ?? product.description,
+    badgeText: seededAr?.badgeText ?? product.badgeText,
+  };
+}
+
+export const DEFAULT_DISPATCH_COURIER_NAME = 'Anosh Dispatch';
+
+export function hasAssignedDeliveryPartner(
+  order: Pick<Order, 'assignedPartnerId' | 'courierName'>,
+): boolean {
+  const cleanName = String(order.courierName ?? '').trim();
+  return Boolean(
+    order.assignedPartnerId?.trim() ||
+      (cleanName.length > 0 && cleanName !== DEFAULT_DISPATCH_COURIER_NAME),
+  );
+}
+
+export const BAHRAIN_COUNTRY = 'Kingdom of Bahrain';
+export const BAHRAIN_COUNTRY_AR = 'مملكة البحرين';
+
+export const BAHRAIN_POPULAR_AREAS = [
+  'East Riffa',
+  'Riffa',
+  'Manama',
+  'Juffair',
+  'Seef',
+  'Muharraq',
+  'Isa Town',
+  'Hamad Town',
+  'Saar',
+  'Budaiya',
+  'Sanad',
+  'Sitra',
+] as const;
+
+export function formatFlatNoLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (/^(flat|apt|apartment|suite|unit|office|room|شقة)\b/i.test(clean)) {
+    return clean;
+  }
+  return `Flat no: ${clean}`;
+}
+
+export function formatHouseBuildingLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (
+    /^(house|bldg|building|villa|tower|block|house\s*\/\s*building|منزل|بيت|مبنى|فيلا)\b/i.test(
+      clean,
+    )
+  ) {
+    return clean;
+  }
+  if (/^\d+[a-zA-Z]?$/.test(clean)) {
+    return `House / Building: ${clean}`;
+  }
+  return clean;
+}
+
+export function formatRoadStreetLine(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return '';
+  if (
+    /^(road|rd|street|st|ave|avenue|highway|way|lane|road\s*\/\s*street|طريق|شارع)\b/i.test(
+      clean,
+    )
+  ) {
+    return clean;
+  }
+  if (/^\d+[a-zA-Z]?$/.test(clean)) {
+    return `Road / Street: ${clean}`;
+  }
+  return clean;
+}
+
+export type BahrainAddressInput = Partial<
+  Pick<
+    DeliveryAddress,
+    | 'flatNo'
+    | 'houseBuilding'
+    | 'roadStreet'
+    | 'area'
+    | 'country'
+    | 'street'
+    | 'city'
+    | 'houseNumber'
+    | 'buildingStreet'
+  >
+>;
+
+/**
+ * Formats any saved or draft address into the standard Bahrain multi-line format:
+ * Flat no -> House / Building -> Road / Street -> Area -> Kingdom of Bahrain.
+ * Supports legacy records cleanly as fallback.
+ */
+export function formatBahrainAddressLines(
+  addr: BahrainAddressInput | null | undefined,
+  language: 'en' | 'ar' = 'en',
+): string[] {
+  if (!addr) return [];
+
+  const flatLine = formatFlatNoLine(addr.flatNo);
+  const houseLine = formatHouseBuildingLine(addr.houseBuilding);
+  const roadLine = formatRoadStreetLine(addr.roadStreet);
+  const areaLine = String(addr.area ?? addr.city ?? '').trim();
+  const rawCountry = String(addr.country ?? '').trim();
+  const countryLine =
+    language === 'ar'
+      ? !rawCountry || rawCountry.toLowerCase() === 'kingdom of bahrain'
+        ? BAHRAIN_COUNTRY_AR
+        : rawCountry
+      : rawCountry || BAHRAIN_COUNTRY;
+
+  const hasStructuredBahrainFields = Boolean(
+    flatLine || houseLine || roadLine || String(addr.area ?? '').trim(),
+  );
+
+  if (hasStructuredBahrainFields) {
+    return [
+      flatLine,
+      houseLine || formatHouseBuildingLine(addr.houseNumber),
+      roadLine || formatRoadStreetLine(addr.buildingStreet),
+      areaLine,
+      countryLine,
+    ].filter(Boolean);
+  }
+
+  // Fallback for legacy addresses stored before the structured Bahrain format
+  const legacyStreet = String(addr.street ?? '').trim();
+  const legacyCity = String(addr.city ?? '').trim();
+  return [
+    legacyStreet,
+    legacyCity && legacyCity.toLowerCase() !== legacyStreet.toLowerCase()
+      ? legacyCity
+      : '',
+    countryLine,
+  ].filter(Boolean);
+}
+
+export function formatBahrainAddressInline(
+  addr: BahrainAddressInput | null | undefined,
+  language: 'en' | 'ar' = 'en',
+): string {
+  return formatBahrainAddressLines(addr, language).join(', ');
+}
+
+export function getAddressAreaLabel(
+  addr: BahrainAddressInput | null | undefined,
+): string {
+  if (!addr) return '';
+  return String(addr.area ?? addr.city ?? '').trim();
 }

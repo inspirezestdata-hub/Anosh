@@ -1,14 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   CheckCircle2,
   Copy,
   KeyRound,
   LifeBuoy,
   MapPin,
   MessageCircle,
+  Pencil,
   Phone,
   RefreshCw,
   ShieldCheck,
+  Trash2,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -43,9 +47,41 @@ interface RecoveryModalState {
   } | null;
 }
 
+interface EditCustomerModalState {
+  customer: CustomerRecord;
+  fullName: string;
+  email: string;
+  phone: string;
+  city: string;
+  addressSummary: string;
+  submitting: boolean;
+  error: string | null;
+}
+
+interface SuspendModalState {
+  customer: CustomerRecord;
+  targetSuspended: boolean;
+  reason: string;
+  submitting: boolean;
+  error: string | null;
+}
+
+interface DeleteCustomerModalState {
+  customer: CustomerRecord;
+  submitting: boolean;
+  error: string | null;
+}
+
 export const CustomersView: React.FC = () => {
   const {
     customers,
+    totalCustomersCount,
+    hasMoreCustomers,
+    loadingMoreCustomers,
+    searchingCustomers,
+    loadMoreCustomers,
+    searchCustomersByQuery,
+    clearCustomerSearch,
     orders,
     recoveryRequests,
     pendingRecoveryCount,
@@ -54,6 +90,9 @@ export const CustomersView: React.FC = () => {
     storeContact,
     setStoreContactModalOpen,
     recoverCustomerAccount,
+    updateCustomer,
+    setCustomerSuspended,
+    deleteCustomer,
     dismissRecoveryRequest,
   } = useAdmin();
 
@@ -61,9 +100,118 @@ export const CustomersView: React.FC = () => {
     'pending',
   );
   const [modal, setModal] = useState<RecoveryModalState | null>(null);
+  const [editModal, setEditModal] = useState<EditCustomerModalState | null>(null);
+  const [suspendModal, setSuspendModal] = useState<SuspendModalState | null>(null);
+  const [deleteModal, setDeleteModal] = useState<DeleteCustomerModalState | null>(null);
   const [copiedId, setCopiedId] = useState(false);
 
+  const openEditCustomer = (customer: CustomerRecord) => {
+    setEditModal({
+      customer,
+      fullName: customer.fullName,
+      email: customer.email,
+      phone: customer.phone,
+      city: customer.city,
+      addressSummary: customer.addressSummary,
+      submitting: false,
+      error: null,
+    });
+  };
+
+  const handleSaveCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModal || editModal.submitting) return;
+    if (!editModal.fullName.trim()) {
+      setEditModal((prev) =>
+        prev ? { ...prev, error: 'Customer name is required.' } : null,
+      );
+      return;
+    }
+    setEditModal((prev) =>
+      prev ? { ...prev, submitting: true, error: null } : null,
+    );
+    const res = await updateCustomer({
+      targetUid: editModal.customer.id,
+      fullName: editModal.fullName.trim(),
+      email: editModal.email.trim(),
+      phone: editModal.phone.trim(),
+      city: editModal.city.trim(),
+      addressSummary: editModal.addressSummary.trim(),
+    });
+    if (!res.ok) {
+      setEditModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              submitting: false,
+              error: res.error ?? 'Could not update customer.',
+            }
+          : null,
+      );
+      return;
+    }
+    setEditModal(null);
+  };
+
+  const handleConfirmSuspend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!suspendModal || suspendModal.submitting) return;
+    setSuspendModal((prev) =>
+      prev ? { ...prev, submitting: true, error: null } : null,
+    );
+    const res = await setCustomerSuspended({
+      targetUid: suspendModal.customer.id,
+      suspended: suspendModal.targetSuspended,
+      reason: suspendModal.reason.trim() || undefined,
+    });
+    if (!res.ok) {
+      setSuspendModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              submitting: false,
+              error: res.error ?? 'Could not update account status.',
+            }
+          : null,
+      );
+      return;
+    }
+    setSuspendModal(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteModal || deleteModal.submitting) return;
+    setDeleteModal((prev) =>
+      prev ? { ...prev, submitting: true, error: null } : null,
+    );
+    const res = await deleteCustomer(deleteModal.customer.id);
+    if (!res.ok) {
+      setDeleteModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              submitting: false,
+              error: res.error ?? 'Could not delete customer.',
+            }
+          : null,
+      );
+      return;
+    }
+    setDeleteModal(null);
+  };
+
   const q = globalQuery.trim().toLowerCase();
+
+  useEffect(() => {
+    if (q.length < 2) {
+      clearCustomerSearch();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void searchCustomersByQuery(q);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [clearCustomerSearch, q, searchCustomersByQuery]);
 
   const visibleRecoveryRequests = useMemo(() => {
     return recoveryRequests.filter((r) => {
@@ -212,8 +360,14 @@ export const CustomersView: React.FC = () => {
       const spend = custOrders.reduce((s, o) => s + o.total, 0);
       return {
         ...c,
-        ordersCount: custOrders.length,
-        totalSpend: spend,
+        ordersCount:
+          typeof c.ordersCount === 'number' && c.ordersCount >= custOrders.length
+            ? c.ordersCount
+            : custOrders.length,
+        totalSpend:
+          typeof c.totalSpend === 'number' && c.totalSpend >= spend
+            ? c.totalSpend
+            : spend,
       };
     });
   }, [customers, orders, q]);
@@ -429,7 +583,7 @@ export const CustomersView: React.FC = () => {
       <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xs dark:border-[#273552] dark:bg-[#151E32]">
         <div className="border-b border-[#E2E8F0] px-4 py-3.5 sm:px-5 dark:border-[#273552]">
           <h2 className="font-display text-base font-bold text-[#0F172A] dark:text-white">
-            Registered Customers ({customerMetrics.length})
+            Registered Customers ({totalCustomersCount})
           </h2>
         </div>
 
@@ -446,9 +600,16 @@ export const CustomersView: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-[#0F172A] dark:text-white">
-                      {c.fullName}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-bold text-[#0F172A] dark:text-white">
+                        {c.fullName}
+                      </p>
+                      {c.suspended ? (
+                        <span className="shrink-0 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-bold text-[#B91C1C] dark:bg-[#7F1D1D]/60 dark:text-[#FECACA]">
+                          Suspended
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                       {c.email}
                     </p>
@@ -468,23 +629,77 @@ export const CustomersView: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] pt-2 dark:border-[#273552]">
-                  <div>
-                    <span className="tabular-nums block font-medium text-[#475569] dark:text-[#CBD5E1]">
+                <div className="space-y-2 border-t border-[#E2E8F0] pt-2 dark:border-[#273552]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tabular-nums font-medium text-[#475569] dark:text-[#CBD5E1]">
                       {c.phone}
                     </span>
                     <span className="tabular-nums text-sm font-extrabold text-[#9E1B2A] dark:text-[#FF8FA3]">
                       {formatBhd(c.totalSpend)}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openRecoveryForCustomer(c)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-[#FFE4E6] px-3 py-1.5 font-bold text-[#9E1B2A] hover:bg-[#9E1B2A] hover:text-white dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FF8FA3]"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>Recover</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditCustomer(c)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F172A] dark:border-[#273552] dark:bg-[#151E32] dark:text-white"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSuspendModal({
+                          customer: c,
+                          targetSuspended: !c.suspended,
+                          reason: c.suspendedReason ?? '',
+                          submitting: false,
+                          error: null,
+                        })
+                      }
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                        c.suspended
+                          ? 'border-[#86EFAC] bg-[#DCFCE7] text-[#166534] dark:border-[#15803D] dark:bg-[#14532D] dark:text-[#BBF7D0]'
+                          : 'border-[#FCD34D] bg-[#FEF3C7] text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/40 dark:text-[#FDE68A]'
+                      }`}
+                    >
+                      {c.suspended ? (
+                        <>
+                          <UserCheck className="h-3 w-3" />
+                          <span>Restore</span>
+                        </>
+                      ) : (
+                        <>
+                          <Ban className="h-3 w-3" />
+                          <span>Suspend</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openRecoveryForCustomer(c)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#BAE6FD] bg-[#E0F2FE] px-2.5 py-1.5 text-[11px] font-semibold text-[#0369A1] dark:border-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      <span>Recover</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${c.fullName}`}
+                      onClick={() =>
+                        setDeleteModal({
+                          customer: c,
+                          submitting: false,
+                          error: null,
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-1.5 text-[11px] font-semibold text-[#B91C1C] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
                 </div>
               </article>
             ))
@@ -522,12 +737,24 @@ export const CustomersView: React.FC = () => {
                     className="hover:bg-[#FAFAFC] dark:hover:bg-[#1E2A45]/60"
                   >
                     <td className="px-5 py-3.5">
-                      <p className="font-bold text-[#0F172A] dark:text-white">
-                        {c.fullName}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-[#0F172A] dark:text-white">
+                          {c.fullName}
+                        </p>
+                        {c.suspended ? (
+                          <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-bold text-[#B91C1C] dark:bg-[#7F1D1D]/60 dark:text-[#FECACA]">
+                            Suspended
+                          </span>
+                        ) : null}
+                      </div>
                       <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                         {c.email}
                       </p>
+                      {c.suspended && c.suspendedReason ? (
+                        <p className="text-[10px] font-medium text-[#B91C1C] dark:text-[#FCA5A5]">
+                          {c.suspendedReason}
+                        </p>
+                      ) : null}
                     </td>
                     <td className="px-5 py-3.5">
                       <p className="flex items-center gap-1.5 font-semibold text-[#0F172A] dark:text-white">
@@ -548,14 +775,69 @@ export const CustomersView: React.FC = () => {
                       {formatBhd(c.totalSpend)}
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openRecoveryForCustomer(c)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FFE4E6] px-2.5 py-1.5 text-[11px] font-bold text-[#9E1B2A] transition hover:bg-[#9E1B2A] hover:text-white dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FF8FA3]"
-                      >
-                        <KeyRound className="h-3 w-3" />
-                        <span>Recover</span>
-                      </button>
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${c.fullName}`}
+                          onClick={() => openEditCustomer(c)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:bg-[#F8FAFC] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={c.suspended ? `Restore ${c.fullName}` : `Suspend ${c.fullName}`}
+                          onClick={() =>
+                            setSuspendModal({
+                              customer: c,
+                              targetSuspended: !c.suspended,
+                              reason: c.suspendedReason ?? '',
+                              submitting: false,
+                              error: null,
+                            })
+                          }
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                            c.suspended
+                              ? 'border-[#86EFAC] bg-[#DCFCE7] text-[#166534] dark:border-[#15803D] dark:bg-[#14532D] dark:text-[#BBF7D0]'
+                              : 'border-[#FCD34D] bg-[#FEF3C7] text-[#92400E] dark:border-[#92400E] dark:bg-[#78350F]/40 dark:text-[#FDE68A]'
+                          }`}
+                        >
+                          {c.suspended ? (
+                            <>
+                              <UserCheck className="h-3 w-3" />
+                              <span>Restore</span>
+                            </>
+                          ) : (
+                            <>
+                              <Ban className="h-3 w-3" />
+                              <span>Suspend</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openRecoveryForCustomer(c)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#BAE6FD] bg-[#E0F2FE] px-2 py-1.5 text-[11px] font-semibold text-[#0369A1] hover:bg-[#0284C7] hover:text-white dark:border-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]"
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          <span>Recover</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${c.fullName}`}
+                          onClick={() =>
+                            setDeleteModal({
+                              customer: c,
+                              submitting: false,
+                              error: null,
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#FCA5A5] bg-[#FEE2E2] px-2 py-1.5 text-[11px] font-semibold text-[#B91C1C] hover:bg-[#B91C1C] hover:text-white dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -563,6 +845,29 @@ export const CustomersView: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {(hasMoreCustomers || searchingCustomers || totalCustomersCount > customers.length) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#FAFAFC] px-4 py-3 text-xs dark:border-[#273552] dark:bg-[#1E2A45]">
+            <span className="tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+              {searchingCustomers
+                ? 'Searching full customer directory...'
+                : `Showing ${customers.length} loaded of ${totalCustomersCount} total customers`}
+            </span>
+            {hasMoreCustomers ? (
+              <button
+                type="button"
+                disabled={loadingMoreCustomers}
+                onClick={() => void loadMoreCustomers()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#0A2C4D] disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingMoreCustomers ? 'animate-spin' : ''}`}
+                />
+                <span>{loadingMoreCustomers ? 'Loading...' : 'Load More Customers'}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
       </section>
 
       {/* Admin Customer Account Recovery Modal */}
@@ -828,6 +1133,308 @@ export const CustomersView: React.FC = () => {
               </div>
             )}
           </form>
+        </div>
+      ) : null}
+
+      {/* Edit Customer Modal */}
+      {editModal ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/55 backdrop-blur-xs"
+            onClick={() => !editModal.submitting && setEditModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={handleSaveCustomer}
+            className="relative z-10 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl dark:border-[#273552] dark:bg-[#151E32]"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-[#E2E8F0] pb-3 dark:border-[#273552]">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-[#0E3B66] dark:text-[#38BDF8]" />
+                <h2 className="font-display text-lg font-extrabold text-[#0F172A] dark:text-white">
+                  Edit Customer
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close edit dialog"
+                disabled={editModal.submitting}
+                onClick={() => setEditModal(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#1E2A45]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {editModal.error ? (
+                <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 font-semibold text-[#991B1B] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]">
+                  {editModal.error}
+                </div>
+              ) : null}
+
+              <label className="block font-semibold">
+                Full Name
+                <input
+                  required
+                  value={editModal.fullName}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, fullName: e.target.value } : null,
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <label className="block font-semibold">
+                Email Address
+                <input
+                  type="email"
+                  value={editModal.email}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, email: e.target.value } : null,
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <label className="block font-semibold">
+                Phone Number
+                <input
+                  value={editModal.phone}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, phone: e.target.value } : null,
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <label className="block font-semibold">
+                Area / City
+                <input
+                  value={editModal.city}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, city: e.target.value } : null,
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <label className="block font-semibold">
+                Address Summary
+                <textarea
+                  rows={2}
+                  value={editModal.addressSummary}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, addressSummary: e.target.value } : null,
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+              </label>
+
+              <div className="mt-4 flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
+                <button
+                  type="button"
+                  disabled={editModal.submitting}
+                  onClick={() => setEditModal(null)}
+                  className="cursor-pointer rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#475569] dark:border-[#273552] dark:text-[#CBD5E1]"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={editModal.submitting}
+                  className="cursor-pointer rounded-xl bg-[#0E3B66] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A2C4D] disabled:opacity-60"
+                >
+                  {editModal.submitting ? 'Saving...' : t('saveChanges')}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Suspend / Restore Customer Modal */}
+      {suspendModal ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/55 backdrop-blur-xs"
+            onClick={() => !suspendModal.submitting && setSuspendModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={handleConfirmSuspend}
+            className="relative z-10 w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl dark:border-[#273552] dark:bg-[#151E32]"
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-[#E2E8F0] pb-3 dark:border-[#273552]">
+              <div className="flex items-center gap-2">
+                {suspendModal.targetSuspended ? (
+                  <Ban className="h-5 w-5 text-[#B45309]" />
+                ) : (
+                  <UserCheck className="h-5 w-5 text-[#166534]" />
+                )}
+                <h2 className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                  {suspendModal.targetSuspended
+                    ? 'Suspend Customer Account'
+                    : 'Restore Customer Account'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close suspend dialog"
+                disabled={suspendModal.submitting}
+                onClick={() => setSuspendModal(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#1E2A45]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs text-[#475569] dark:text-[#CBD5E1]">
+              {suspendModal.error ? (
+                <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 font-semibold text-[#991B1B] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]">
+                  {suspendModal.error}
+                </div>
+              ) : null}
+
+              <p>
+                {suspendModal.targetSuspended ? (
+                  <>
+                    Suspending <strong>{suspendModal.customer.fullName}</strong>{' '}
+                    ({suspendModal.customer.email}) disables Firebase sign-in and
+                    revokes active sessions immediately. Existing orders remain intact.
+                  </>
+                ) : (
+                  <>
+                    Restoring <strong>{suspendModal.customer.fullName}</strong>{' '}
+                    ({suspendModal.customer.email}) re-enables sign-in to the Anosh app.
+                  </>
+                )}
+              </p>
+
+              {suspendModal.targetSuspended ? (
+                <label className="block font-semibold">
+                  Reason (Optional, Admin note)
+                  <input
+                    value={suspendModal.reason}
+                    onChange={(e) =>
+                      setSuspendModal((prev) =>
+                        prev ? { ...prev, reason: e.target.value } : null,
+                      )
+                    }
+                    placeholder="e.g. Repeated fake COD orders"
+                    className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                  />
+                </label>
+              ) : null}
+
+              <div className="mt-4 flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
+                <button
+                  type="button"
+                  disabled={suspendModal.submitting}
+                  onClick={() => setSuspendModal(null)}
+                  className="cursor-pointer rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#475569] dark:border-[#273552] dark:text-[#CBD5E1]"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={suspendModal.submitting}
+                  className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60 ${
+                    suspendModal.targetSuspended
+                      ? 'bg-[#B45309] hover:bg-[#92400E]'
+                      : 'bg-[#166534] hover:bg-[#14532D]'
+                  }`}
+                >
+                  {suspendModal.submitting
+                    ? 'Updating...'
+                    : suspendModal.targetSuspended
+                      ? 'Suspend Account'
+                      : 'Restore Account'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Delete Customer Confirmation Modal */}
+      {deleteModal ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/55 backdrop-blur-xs"
+            onClick={() => !deleteModal.submitting && setDeleteModal(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#FCA5A5] bg-white p-5 shadow-2xl dark:border-[#7F1D2C] dark:bg-[#151E32]">
+            <div className="mb-3 flex items-center justify-between border-b border-[#E2E8F0] pb-3 dark:border-[#273552]">
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-5 w-5 text-[#B91C1C]" />
+                <h2 className="font-display text-base font-extrabold text-[#B91C1C] dark:text-[#FCA5A5]">
+                  Delete Customer Permanently
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close delete dialog"
+                disabled={deleteModal.submitting}
+                onClick={() => setDeleteModal(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#1E2A45]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs text-[#475569] dark:text-[#CBD5E1]">
+              {deleteModal.error ? (
+                <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 font-semibold text-[#991B1B] dark:border-[#7F1D2C] dark:bg-[#4A1822] dark:text-[#FCA5A5]">
+                  {deleteModal.error}
+                </div>
+              ) : null}
+
+              <p>
+                Permanently delete{' '}
+                <strong className="text-[#0F172A] dark:text-white">
+                  {deleteModal.customer.fullName}
+                </strong>{' '}
+                ({deleteModal.customer.email})? This removes their Firebase Auth login,
+                profile, saved addresses, cart, wishlist, and notifications.
+              </p>
+              <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-[11px] dark:border-[#273552] dark:bg-[#1E2A45]">
+                Historical order revenue totals will be preserved with personal details
+                anonymized as <strong>Deleted User</strong>.
+              </p>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 dark:border-[#273552]">
+              <button
+                type="button"
+                disabled={deleteModal.submitting}
+                onClick={() => setDeleteModal(null)}
+                className="cursor-pointer rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#475569] dark:border-[#273552] dark:text-[#CBD5E1]"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={deleteModal.submitting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 py-2 text-xs font-bold text-white hover:bg-[#991B1B] disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{deleteModal.submitting ? 'Deleting...' : 'Delete Customer'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

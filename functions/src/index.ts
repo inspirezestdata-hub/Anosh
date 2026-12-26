@@ -1,17 +1,23 @@
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getStorage } from 'firebase-admin/storage';
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2/options';
 import {
+  BAHRAIN_COUNTRY,
+  formatOrderAddressLines,
   NewOrderEmailPayload,
   OrderEmailItem,
   sendAccountRecoveryAdminEmail,
   sendCancellationRequestAdminEmail,
   sendNewOrderAdminEmail,
+  sendPasswordResetOtpEmail,
 } from './orderEmail';
+import { translateEnglishToArabic } from './translation';
 
 initializeApp();
 setGlobalOptions({ region: 'europe-west1', maxInstances: 10 });
@@ -198,6 +204,120 @@ type DeliverySpeed = 'standard' | 'fast';
 
 const FAST_DELIVERY_ETA = 'Fast Delivery (Within 4 hours)';
 const STANDARD_DELIVERY_ETA = 'Within 12 hours';
+const DEFAULT_DISPATCH_COURIER_NAME = 'Anosh Dispatch';
+const DEFAULT_DISPATCH_COURIER_PHONE = '+973 3925 5091';
+
+const VEHICLE_TYPE_LABELS: Record<string, string> = {
+  van: 'Van',
+  bike: 'Bike',
+  car: 'Car',
+  pickup: 'Pickup',
+};
+
+function formatPartnerVehicleLabel(
+  vehicleType?: unknown,
+  vehiclePlate?: unknown,
+): string | null {
+  const typeKey = String(vehicleType ?? '')
+    .trim()
+    .toLowerCase();
+  const typeLabel =
+    VEHICLE_TYPE_LABELS[typeKey] ??
+    (typeKey ? `${typeKey.charAt(0).toUpperCase()}${typeKey.slice(1)}` : '');
+  const plate = String(vehiclePlate ?? '').trim();
+  if (typeLabel && plate) return `${typeLabel} • ${plate}`;
+  return typeLabel || plate || null;
+}
+
+function resolveOrderEtaAndWindow(
+  status: OrderStatus,
+  isFastOrder: boolean,
+): { estimatedDelivery: string; deliveryWindow: string } {
+  const meta = CUSTOMER_STEP_META[status];
+  const isActiveStep =
+    status === 'pending' ||
+    status === 'accepted' ||
+    status === 'processing' ||
+    status === 'on_the_way';
+  if (!isFastOrder || !isActiveStep) {
+    return {
+      estimatedDelivery: meta.eta,
+      deliveryWindow: meta.window,
+    };
+  }
+  return {
+    estimatedDelivery:
+      status === 'on_the_way' ? 'Arriving within 4 hours' : FAST_DELIVERY_ETA,
+    deliveryWindow: FAST_DELIVERY_ETA,
+  };
+}
+
+interface PendingOrderNotification {
+  userId: string;
+  notifId: string;
+  orderNum: string;
+  status: OrderStatus;
+  title: string;
+  message: string;
+}
+
+function queueOrderNotification(
+  tx: FirebaseFirestore.Transaction,
+  params: {
+    ownerUid: string;
+    orderId: string;
+    orderNum: string;
+    status: OrderStatus;
+    title: string;
+    message: string;
+    iso: string;
+  },
+): PendingOrderNotification | null {
+  if (!params.ownerUid) return null;
+  const notifRef = db
+    .collection('users')
+    .doc(params.ownerUid)
+    .collection('notifications')
+    .doc();
+  tx.set(notifRef, {
+    id: notifRef.id,
+    userId: params.ownerUid,
+    orderId: params.orderId,
+    orderNumber: params.orderNum,
+    type: 'order',
+    title: params.title,
+    message: params.message,
+    status: params.status,
+    createdAt: params.iso,
+    read: false,
+  });
+  return {
+    userId: params.ownerUid,
+    notifId: notifRef.id,
+    orderNum: params.orderNum,
+    status: params.status,
+    title: params.title,
+    message: params.message,
+  };
+}
+
+async function dispatchOrderPushNotification(
+  orderId: string,
+  pending: PendingOrderNotification | null,
+): Promise<void> {
+  if (!pending) return;
+  await sendPushToUser(pending.userId, {
+    title: pending.title,
+    body: pending.message,
+    data: {
+      notificationId: pending.notifId,
+      orderId,
+      orderNumber: pending.orderNum,
+      type: 'order',
+      status: pending.status,
+    },
+  });
+}
 
 const ALLOWED_BOOTSTRAP_ADMIN_EMAILS = new Set<string>([
   'anoshtrading@gmail.com',
@@ -381,11 +501,19 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       id: string;
       label: string;
       customLabel?: string;
+      flatNo?: string;
+      houseBuilding?: string;
+      roadStreet?: string;
+      area?: string;
+      country?: string;
+      houseNumber?: string;
+      floorNumber?: string;
+      buildingStreet?: string;
       recipientName: string;
       phone: string;
       street: string;
       city: string;
-      postalCode: string;
+      postalCode?: string;
       landmark?: string;
       photoUri?: string;
       isDefault?: boolean;
@@ -401,6 +529,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
   const iso = new Date().toISOString();
 
   type PlacedOrderItem = OrderEmailItem & {
+    category?: string;
     imageKey: string;
     imageUrl: string | null;
     variationId: string;
@@ -475,6 +604,7 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       orderItems.push({
         productId: pSnap.id,
         productName: pData.name,
+        category: String(pData.category ?? 'offers'),
         imageKey: pData.imageKey,
         imageUrl: pData.imageUrl ?? null,
         variationId: chosen.id,
@@ -486,12 +616,12 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       });
     }
 
-    subtotal = Number(subtotal.toFixed(2));
-    savings = Number(savings.toFixed(2));
+    subtotal = Number(subtotal.toFixed(3));
+    savings = Number(savings.toFixed(3));
     if (subtotal < MIN_ORDER_AMOUNT) {
       throw new HttpsError(
         'failed-precondition',
-        `Minimum order value is BD ${MIN_ORDER_AMOUNT.toFixed(2)}.`,
+        `Minimum order value is BD ${MIN_ORDER_AMOUNT.toFixed(3)}.`,
       );
     }
 
@@ -501,18 +631,18 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
     const baseDeliveryFee =
       subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : STANDARD_DELIVERY_FEE;
     const deliveryFee = Number(
-      (baseDeliveryFee + (isFastDelivery ? FAST_DELIVERY_FEE : 0)).toFixed(2),
+      (baseDeliveryFee + (isFastDelivery ? FAST_DELIVERY_FEE : 0)).toFixed(3),
     );
     const deliveryEta = isFastDelivery
       ? FAST_DELIVERY_ETA
       : STANDARD_DELIVERY_ETA;
     const firstOrderDiscount =
       !hasPriorActiveOrCompletedOrder && subtotal > 0
-        ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(2))
+        ? Number(Math.min(subtotal, FIRST_ORDER_DISCOUNT).toFixed(3))
         : 0;
     const total = Math.max(
       0,
-      Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(2)),
+      Number((subtotal - firstOrderDiscount + deliveryFee).toFixed(3)),
     );
     const year = new Date().getFullYear();
     const orderNumber = `AN-${year}-${nextSeq}`;
@@ -524,6 +654,22 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       .doc();
 
     const step = CUSTOMER_STEP_META.accepted;
+    const areaVal = String(
+      customerAddress.area || customerAddress.city || 'Kingdom of Bahrain',
+    ).trim();
+    const formattedAddressLines = formatOrderAddressLines(customerAddress);
+    const streetSummary =
+      String(customerAddress.street ?? '').trim() ||
+      formattedAddressLines.slice(0, -2).join(', ');
+    const normalizedAddress = {
+      ...customerAddress,
+      area: String(customerAddress.area ?? areaVal).trim(),
+      country:
+        String(customerAddress.country ?? '').trim() || BAHRAIN_COUNTRY,
+      city: areaVal,
+      street: streetSummary,
+      postalCode: String(customerAddress.postalCode ?? ''),
+    };
     const orderDoc = {
       id: orderRef.id,
       orderNumber,
@@ -537,9 +683,9 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
         (data.customerPhone ?? customerAddress.phone ?? '').trim(),
       deliveryNotes: data.deliveryNotes?.trim() || null,
       deliverySpeed,
-      address: customerAddress,
-      city: customerAddress.city,
-      addressLine: customerAddress.street,
+      address: normalizedAddress,
+      city: areaVal,
+      addressLine: formattedAddressLines.join(', '),
       items: orderItems,
       paymentMethod: 'cash_on_delivery',
       subtotal,
@@ -550,8 +696,8 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       status: 'accepted' as OrderStatus,
       estimatedDelivery: deliveryEta,
       deliveryWindow: deliveryEta,
-      courierName: 'Anosh Dispatch',
-      courierPhone: '+973 3925 5091',
+      courierName: DEFAULT_DISPATCH_COURIER_NAME,
+      courierPhone: DEFAULT_DISPATCH_COURIER_PHONE,
       createdAt: iso,
       updatedAt: iso,
       timeline: [
@@ -571,11 +717,23 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
       orderNumber,
       type: 'order',
       title: `Order ${orderNumber} Confirmed`,
-      message: `Your Cash on Delivery order (${orderItems.length} item${orderItems.length === 1 ? '' : 's'}) totaling BD ${total.toFixed(2)} is confirmed.`,
+      message: `Your Cash on Delivery order (${orderItems.length} item${orderItems.length === 1 ? '' : 's'}) totaling BD ${total.toFixed(3)} is confirmed.`,
       status: 'accepted' as OrderStatus,
       createdAt: iso,
       read: false,
     };
+
+    const catRevIncrements: Record<string, FieldValue> = {};
+    const catTotals = new Map<string, number>();
+    for (const oi of orderItems as Array<{ category?: string; unitPrice: number; quantity: number }>) {
+      const catKey = String(oi.category ?? 'offers').trim() || 'offers';
+      catTotals.set(catKey, (catTotals.get(catKey) ?? 0) + oi.unitPrice * oi.quantity);
+    }
+    for (const [catKey, amt] of catTotals.entries()) {
+      catRevIncrements[catKey] = FieldValue.increment(Number(amt.toFixed(3)));
+    }
+    const analyticsRef = db.collection('analytics').doc('summary');
+    const userSummaryRef = db.collection('users').doc(uid);
 
     tx.set(counterRef, { seq: nextSeq }, { merge: true });
     for (const upd of productUpdates) {
@@ -583,6 +741,34 @@ export const placeOrder = onCall(PUBLIC_CALLABLE_OPTIONS, async (request) => {
     }
     tx.set(orderRef, orderDoc);
     tx.set(notifRef, notifDoc);
+    tx.set(
+      analyticsRef,
+      {
+        totalOrders: FieldValue.increment(1),
+        nonCancelledOrders: FieldValue.increment(1),
+        totalRevenue: FieldValue.increment(total),
+        ...(subtotal >= FREE_DELIVERY_THRESHOLD || deliveryFee === 0
+          ? { freeDeliveryOrders: FieldValue.increment(1) }
+          : {}),
+        ...(Object.keys(catRevIncrements).length > 0
+          ? { revenueByCategory: catRevIncrements }
+          : {}),
+        updatedAt: iso,
+      },
+      { merge: true },
+    );
+    tx.set(
+      userSummaryRef,
+      {
+        ordersCount: FieldValue.increment(1),
+        totalSpend: FieldValue.increment(total),
+        lastOrderNumber: orderNumber,
+        emailLower: orderDoc.customerEmail.toLowerCase(),
+        fullNameLower: orderDoc.customerName.toLowerCase(),
+        updatedAt: iso,
+      },
+      { merge: true },
+    );
 
     return { order: orderDoc, notification: notifDoc };
   });
@@ -868,14 +1054,30 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
         nextStatus === 'delivered' ||
         dismissCancellationRequest);
 
+    const isFastOrder = order.deliverySpeed === 'fast';
+    const etaFields = resolveOrderEtaAndWindow(nextStatus, isFastOrder);
+    const assignedCourierName =
+      courierName || String(order.courierName ?? DEFAULT_DISPATCH_COURIER_NAME);
+    const assignedCourierPhone = String(
+      order.courierPhone ?? DEFAULT_DISPATCH_COURIER_PHONE,
+    );
+    const hasNamedPartner =
+      Boolean(order.assignedPartnerId) ||
+      (assignedCourierName.length > 0 &&
+        assignedCourierName !== DEFAULT_DISPATCH_COURIER_NAME);
+
+    const statusDescription =
+      nextStatus === 'cancelled' && hadCancelRequest
+        ? 'Cancellation request approved by Anosh admin.'
+        : nextStatus === 'on_the_way' && hasNamedPartner
+          ? `${assignedCourierName} is on the way to your doorstep (${assignedCourierPhone}).`
+          : meta.description;
+
     if (statusChanged) {
       timeline.push({
         status: nextStatus,
         title: meta.title,
-        description:
-          nextStatus === 'cancelled' && hadCancelRequest
-            ? 'Cancellation request approved by Anosh admin.'
-            : meta.description,
+        description: statusDescription,
         timestamp: iso,
       });
     } else if (dismissCancellationRequest && hadCancelRequest) {
@@ -887,13 +1089,6 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
         timestamp: iso,
       });
     }
-
-    const isFastOrder = order.deliverySpeed === 'fast';
-    const isActiveStep =
-      nextStatus === 'pending' ||
-      nextStatus === 'accepted' ||
-      nextStatus === 'processing' ||
-      nextStatus === 'on_the_way';
 
     const nextCancelPatch =
       nextStatus === 'cancelled'
@@ -914,26 +1109,80 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
       status: nextStatus,
       ...(courierName ? { courierName } : {}),
       ...nextCancelPatch,
-      estimatedDelivery:
-        isFastOrder && isActiveStep
-          ? nextStatus === 'on_the_way'
-            ? 'Arriving within 4 hours'
-            : FAST_DELIVERY_ETA
-          : meta.eta,
-      deliveryWindow:
-        isFastOrder && isActiveStep ? FAST_DELIVERY_ETA : meta.window,
+      ...etaFields,
       updatedAt: iso,
       timeline,
     });
 
     const ownerUid = String(order.userId ?? order.customerId ?? '');
-    if (ownerUid && (statusChanged || (dismissCancellationRequest && hadCancelRequest))) {
+    if (statusChanged) {
+      const wasTerminalCancel =
+        prevStatus === 'cancelled' || prevStatus === 'rejected';
+      const isTerminalCancel =
+        nextStatus === 'cancelled' || nextStatus === 'rejected';
+      const wasDelivered = prevStatus === 'delivered';
+      const isDelivered = nextStatus === 'delivered';
+      const orderTotalNum = Number(order.total ?? 0);
+      const orderSubtotalNum = Number(order.subtotal ?? 0);
+      const orderFeeNum = Number(order.deliveryFee ?? 0);
+      const isFreeDel = orderSubtotalNum >= FREE_DELIVERY_THRESHOLD || orderFeeNum === 0;
+      const analyticsPatch: Record<string, unknown> = { updatedAt: iso };
+
+      if (wasDelivered !== isDelivered) {
+        analyticsPatch.deliveredOrders = FieldValue.increment(isDelivered ? 1 : -1);
+      }
+      if (wasTerminalCancel !== isTerminalCancel) {
+        const sign = isTerminalCancel ? -1 : 1;
+        analyticsPatch.nonCancelledOrders = FieldValue.increment(sign);
+        analyticsPatch.cancelledOrders = FieldValue.increment(-sign);
+        analyticsPatch.totalRevenue = FieldValue.increment(
+          Number((sign * orderTotalNum).toFixed(3)),
+        );
+        if (isFreeDel) {
+          analyticsPatch.freeDeliveryOrders = FieldValue.increment(sign);
+        }
+        const rawItems = Array.isArray(order.items) ? order.items : [];
+        const catDeltas = new Map<string, number>();
+        for (const item of rawItems as Array<{
+          category?: string;
+          unitPrice?: number;
+          quantity?: number;
+        }>) {
+          const catKey = String(item.category ?? '').trim();
+          if (!catKey) continue;
+          const delta = Number(item.unitPrice ?? 0) * Number(item.quantity ?? 0);
+          catDeltas.set(catKey, (catDeltas.get(catKey) ?? 0) + delta);
+        }
+        if (catDeltas.size > 0) {
+          const catRevPatch: Record<string, FieldValue> = {};
+          for (const [k, amt] of catDeltas.entries()) {
+            catRevPatch[k] = FieldValue.increment(Number((sign * amt).toFixed(3)));
+          }
+          analyticsPatch.revenueByCategory = catRevPatch;
+        }
+        if (ownerUid) {
+          tx.set(
+            db.collection('users').doc(ownerUid),
+            {
+              ordersCount: FieldValue.increment(sign),
+              totalSpend: FieldValue.increment(
+                Number((sign * orderTotalNum).toFixed(3)),
+              ),
+              updatedAt: iso,
+            },
+            { merge: true },
+          );
+        }
+      }
+      if (Object.keys(analyticsPatch).length > 1) {
+        tx.set(db.collection('analytics').doc('summary'), analyticsPatch, {
+          merge: true,
+        });
+      }
+    }
+
+    if (statusChanged || (dismissCancellationRequest && hadCancelRequest)) {
       const orderNum = String(order.orderNumber ?? orderRef.id);
-      const notifRef = db
-        .collection('users')
-        .doc(ownerUid)
-        .collection('notifications')
-        .doc();
       const title =
         !statusChanged && dismissCancellationRequest
           ? `Order ${orderNum}: Cancellation Declined`
@@ -943,46 +1192,207 @@ export const adminUpdateOrderStatus = onCall(PUBLIC_CALLABLE_OPTIONS, async (req
           ? 'Your order is continuing as scheduled with Anosh Dispatch.'
           : nextStatus === 'cancelled' && hadCancelRequest
             ? 'Your cancellation request was approved and stock has been released.'
-            : meta.description;
-      tx.set(notifRef, {
-        id: notifRef.id,
-        userId: ownerUid,
+            : statusDescription;
+      return queueOrderNotification(tx, {
+        ownerUid,
         orderId: orderRef.id,
-        orderNumber: orderNum,
-        type: 'order',
-        title,
-        message,
-        status: nextStatus,
-        createdAt: iso,
-        read: false,
-      });
-      return {
-        userId: ownerUid,
-        notifId: notifRef.id,
         orderNum,
+        status: nextStatus,
         title,
         message,
-      };
+        iso,
+      });
     }
     return null;
   });
 
-  if (statusNotify) {
-    await sendPushToUser(statusNotify.userId, {
-      title: statusNotify.title,
-      body: statusNotify.message,
-      data: {
-        notificationId: statusNotify.notifId,
-        orderId,
-        orderNumber: statusNotify.orderNum,
-        type: 'order',
-        status: nextStatus,
-      },
-    });
-  }
+  await dispatchOrderPushNotification(orderId, statusNotify);
 
   return { ok: true, status: nextStatus };
 });
+
+/**
+ * Admin-only callable to assign, reassign, or unassign a delivery partner
+ * for an active order, with optional one-click dispatch to `on_the_way` and
+ * customer notification/timeline updates.
+ */
+export const adminAssignDeliveryPartner = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    const adminUid = await assertAdminCaller(request.auth);
+    const orderId = String(request.data?.orderId ?? '').trim();
+    const rawPartnerId = request.data?.partnerId;
+    const partnerId =
+      typeof rawPartnerId === 'string' ? rawPartnerId.trim() : '';
+    const dispatchNow = Boolean(request.data?.dispatchNow);
+    const notifyCustomer = Boolean(request.data?.notifyCustomer);
+
+    if (!orderId) {
+      throw new HttpsError('invalid-argument', 'orderId is required.');
+    }
+    if (dispatchNow && !partnerId) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Select a delivery partner before dispatching an order.',
+      );
+    }
+
+    const iso = new Date().toISOString();
+
+    const assignResult = await db.runTransaction(async (tx) => {
+      const orderRef = db.collection('orders').doc(orderId);
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new HttpsError('not-found', 'Order not found.');
+      }
+
+      const order = orderSnap.data()!;
+      const prevStatus = String(order.status ?? 'accepted') as OrderStatus;
+      if (
+        prevStatus === 'delivered' ||
+        prevStatus === 'rejected' ||
+        prevStatus === 'cancelled'
+      ) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Cannot change delivery partner on a completed or closed order.',
+        );
+      }
+
+      if (!partnerId) {
+        tx.update(orderRef, {
+          assignedPartnerId: null,
+          courierName: DEFAULT_DISPATCH_COURIER_NAME,
+          courierPhone: DEFAULT_DISPATCH_COURIER_PHONE,
+          courierVehicle: null,
+          assignedAt: null,
+          assignedBy: null,
+          updatedAt: iso,
+        });
+        return {
+          status: prevStatus,
+          courierName: DEFAULT_DISPATCH_COURIER_NAME,
+          courierPhone: DEFAULT_DISPATCH_COURIER_PHONE,
+          pendingNotif: null as PendingOrderNotification | null,
+        };
+      }
+
+      const partnerRef = db.collection('deliveryPartners').doc(partnerId);
+      const partnerSnap = await tx.get(partnerRef);
+      if (!partnerSnap.exists) {
+        throw new HttpsError('not-found', 'Delivery partner not found.');
+      }
+      const partner = partnerSnap.data()!;
+      if (partner.active === false) {
+        throw new HttpsError(
+          'failed-precondition',
+          'This delivery partner is paused. Activate them first to assign orders.',
+        );
+      }
+
+      const partnerName = String(partner.name ?? '').trim();
+      const partnerPhone = String(partner.phone ?? '').trim();
+      if (!partnerName || !partnerPhone) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Selected delivery partner is missing name or phone.',
+        );
+      }
+      const courierVehicle = formatPartnerVehicleLabel(
+        partner.vehicleType,
+        partner.vehiclePlate,
+      );
+
+      const timeline = Array.isArray(order.timeline) ? [...order.timeline] : [];
+      const prevPartnerId = String(order.assignedPartnerId ?? '').trim();
+      const partnerChanged = prevPartnerId !== partnerId;
+      const shouldDispatch = dispatchNow && prevStatus !== 'on_the_way';
+      const nextStatus: OrderStatus = shouldDispatch ? 'on_the_way' : prevStatus;
+      const hadCancelRequest = Boolean(order.cancellationRequested);
+      const isFastOrder = order.deliverySpeed === 'fast';
+      const etaFields = shouldDispatch
+        ? resolveOrderEtaAndWindow('on_the_way', isFastOrder)
+        : {};
+
+      const orderNum = String(order.orderNumber ?? orderRef.id);
+      const ownerUid = String(order.userId ?? order.customerId ?? '');
+      let pendingNotif: PendingOrderNotification | null = null;
+
+      if (shouldDispatch) {
+        const dispatchDesc = `${partnerName} is on the way to your doorstep (${partnerPhone}).`;
+        timeline.push({
+          status: 'on_the_way',
+          title: CUSTOMER_STEP_META.on_the_way.title,
+          description: dispatchDesc,
+          timestamp: iso,
+        });
+        pendingNotif = queueOrderNotification(tx, {
+          ownerUid,
+          orderId: orderRef.id,
+          orderNum,
+          status: 'on_the_way',
+          title: `Order ${orderNum}: ${CUSTOMER_STEP_META.on_the_way.title}`,
+          message: dispatchDesc,
+          iso,
+        });
+      } else if (partnerChanged) {
+        const assignDesc = `${partnerName} (${partnerPhone}) has been assigned to deliver your order.`;
+        timeline.push({
+          status: prevStatus,
+          title: 'Delivery Partner Assigned',
+          description: assignDesc,
+          timestamp: iso,
+        });
+        if (notifyCustomer) {
+          pendingNotif = queueOrderNotification(tx, {
+            ownerUid,
+            orderId: orderRef.id,
+            orderNum,
+            status: prevStatus,
+            title: `Order ${orderNum}: Delivery Partner Assigned`,
+            message: assignDesc,
+            iso,
+          });
+        }
+      }
+
+      tx.update(orderRef, {
+        assignedPartnerId: partnerId,
+        courierName: partnerName,
+        courierPhone: partnerPhone,
+        courierVehicle,
+        assignedAt: iso,
+        assignedBy: adminUid,
+        ...(shouldDispatch ? { status: 'on_the_way' as OrderStatus } : {}),
+        ...(shouldDispatch && hadCancelRequest
+          ? {
+              cancellationRequested: false,
+              cancellationStatus: 'declined',
+            }
+          : {}),
+        ...etaFields,
+        updatedAt: iso,
+        timeline,
+      });
+
+      return {
+        status: nextStatus,
+        courierName: partnerName,
+        courierPhone: partnerPhone,
+        pendingNotif,
+      };
+    });
+
+    await dispatchOrderPushNotification(orderId, assignResult.pendingNotif);
+
+    return {
+      ok: true,
+      status: assignResult.status,
+      courierName: assignResult.courierName,
+      courierPhone: assignResult.courierPhone,
+    };
+  },
+);
 
 function normalizePhoneMatchKey(raw: string): string {
   const digits = raw.replace(/[^\d]/g, '');
@@ -1538,7 +1948,9 @@ export const deleteUserAccount = onCall(
       for (const ordDoc of uniqueOrderDocs.slice(i, i + 350)) {
         const ordData = ordDoc.data() as Record<string, unknown>;
         const addrObj = ordData.address as Record<string, unknown> | undefined;
-        const cityVal = String(ordData.city ?? addrObj?.city ?? 'Bahrain');
+        const areaVal = String(
+          addrObj?.area ?? ordData.city ?? addrObj?.city ?? BAHRAIN_COUNTRY,
+        );
         batch.update(ordDoc.ref, {
           userId: 'deleted_user',
           customerId: 'deleted_user',
@@ -1551,10 +1963,15 @@ export const deleteUserAccount = onCall(
             id: 'redacted',
             userId: 'deleted_user',
             label: 'Other',
+            flatNo: '',
+            houseBuilding: '',
+            roadStreet: '',
+            area: areaVal,
+            country: BAHRAIN_COUNTRY,
             recipientName: 'Deleted User',
             phone: '',
             street: 'Removed upon account deletion',
-            city: cityVal,
+            city: areaVal,
             postalCode: '',
             isDefault: false,
           },
@@ -1609,5 +2026,681 @@ export const deleteUserAccount = onCall(
     }
 
     return { ok: true, deletedAt: iso };
+  },
+);
+
+/**
+ * Admin-only callable to translate an English product name into Arabic on demand
+ * for live Admin UI preview before saving.
+ */
+export const adminTranslateText = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+    const text = String(request.data?.text ?? '')
+      .trim()
+      .slice(0, 240);
+    const category =
+      typeof request.data?.category === 'string'
+        ? request.data.category.trim().slice(0, 64)
+        : undefined;
+
+    if (!text) {
+      throw new HttpsError('invalid-argument', 'Text to translate is required.');
+    }
+
+    const result = await translateEnglishToArabic(text, { category });
+    return {
+      ok: true,
+      textAr: result.textAr,
+      provider: result.provider,
+    };
+  },
+);
+
+/**
+ * Admin-only callable that scans Firestore products missing an Arabic title and
+ * populates `nameAr` automatically in batches.
+ */
+export const adminBulkTranslateProducts = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+    const productsSnap = await db.collection('products').get();
+
+    const targets = productsSnap.docs.filter((d) => {
+      const data = d.data();
+      const name = String(data.name ?? '').trim();
+      const nameAr = String(data.nameAr ?? '').trim();
+      return name.length > 0 && nameAr.length === 0;
+    });
+
+    if (targets.length === 0) {
+      return { ok: true, translatedCount: 0, skippedCount: productsSnap.size };
+    }
+
+    const iso = new Date().toISOString();
+    let translatedCount = 0;
+
+    for (let i = 0; i < targets.length; i += 10) {
+      const chunk = targets.slice(i, i + 10);
+      const translated = await Promise.all(
+        chunk.map(async (docSnap) => {
+          const data = docSnap.data();
+          const res = await translateEnglishToArabic(String(data.name ?? ''), {
+            category: String(data.category ?? ''),
+          });
+          return { ref: docSnap.ref, res };
+        }),
+      );
+
+      const batch = db.batch();
+      let batchOps = 0;
+      for (const entry of translated) {
+        if (!entry.res.textAr.trim()) continue;
+        batch.update(entry.ref, {
+          nameAr: entry.res.textAr.trim(),
+          nameArAuto: true,
+          nameArProvider: entry.res.provider,
+          updatedAt: iso,
+        });
+        batchOps += 1;
+        translatedCount += 1;
+      }
+      if (batchOps > 0) {
+        await batch.commit();
+      }
+    }
+
+    return {
+      ok: true,
+      translatedCount,
+      skippedCount: productsSnap.size - translatedCount,
+    };
+  },
+);
+
+/**
+ * Firestore safety trigger: when a product is written without `nameAr` (or its
+ * English `name` changes while `nameArAuto === true` and `nameAr` wasn't manually
+ * customized), generates and saves `nameAr` automatically.
+ */
+export const onProductWriteAutoTranslate = onDocumentWritten(
+  'products/{productId}',
+  async (event) => {
+    const afterSnap = event.data?.after;
+    if (!afterSnap?.exists) return;
+
+    const afterData = afterSnap.data();
+    const beforeData = event.data?.before?.exists
+      ? event.data.before.data()
+      : undefined;
+
+    const name = String(afterData?.name ?? '').trim();
+    const nameAr = String(afterData?.nameAr ?? '').trim();
+    if (!name) return;
+
+    const prevName = String(beforeData?.name ?? '').trim();
+    const prevNameAr = String(beforeData?.nameAr ?? '').trim();
+    const isAutoManaged = afterData?.nameArAuto === true;
+    const manualArabicChanged = Boolean(
+      beforeData && nameAr && nameAr !== prevNameAr,
+    );
+
+    const shouldTranslate =
+      nameAr.length === 0 ||
+      (isAutoManaged &&
+        !manualArabicChanged &&
+        prevName.length > 0 &&
+        name !== prevName);
+
+    if (!shouldTranslate) return;
+
+    const result = await translateEnglishToArabic(name, {
+      category: String(afterData?.category ?? ''),
+    });
+    const nextAr = result.textAr.trim();
+    if (!nextAr || nextAr === nameAr) return;
+
+    await afterSnap.ref.update({
+      nameAr: nextAr,
+      nameArAuto: true,
+      nameArProvider: result.provider,
+      updatedAt: new Date().toISOString(),
+    });
+  },
+);
+
+const OTP_COLLECTION = 'passwordResetOtps';
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_HOUR_WINDOW_MS = 60 * 60 * 1000;
+const OTP_MAX_SENDS_PER_HOUR = 5;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function hashOtpSecret(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  const shown = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${shown}${'*'.repeat(Math.max(2, local.length - shown.length))}@${domain}`;
+}
+
+/**
+ * Checks whether an account exists for the supplied email; if so, generates a
+ * 6-digit OTP (stored strictly as a salted SHA-256 hash) and sends it via SMTP/Resend.
+ */
+export const requestPasswordResetOtp = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    const email = String(request.data?.email ?? '').trim().toLowerCase();
+    if (!email || !OTP_EMAIL_REGEX.test(email)) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Please enter a valid email address.',
+      );
+    }
+
+    let userRecord;
+    try {
+      userRecord = await adminAuth.getUserByEmail(email);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/user-not-found') {
+        throw new HttpsError(
+          'not-found',
+          'No Anosh account found with this email address.',
+        );
+      }
+      throw new HttpsError('internal', 'Unable to check email right now.');
+    }
+
+    const docId = hashOtpSecret(email);
+    const otpRef = db.collection(OTP_COLLECTION).doc(docId);
+    const now = Date.now();
+    const existingSnap = await otpRef.get();
+    const existing = existingSnap.exists ? existingSnap.data() : undefined;
+
+    if (existing) {
+      const lastSentAt = Number(existing.lastSentAt ?? 0);
+      if (now - lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil(
+          (OTP_RESEND_COOLDOWN_MS - (now - lastSentAt)) / 1000,
+        );
+        throw new HttpsError(
+          'resource-exhausted',
+          `Please wait ${waitSec}s before requesting another OTP.`,
+        );
+      }
+    }
+
+    const hourStart = Number(existing?.hourWindowStart ?? now);
+    const withinHour = now - hourStart < OTP_HOUR_WINDOW_MS;
+    const prevSends = withinHour ? Number(existing?.sendCountHour ?? 0) : 0;
+    if (prevSends >= OTP_MAX_SENDS_PER_HOUR) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many OTP requests. Please try again in an hour.',
+      );
+    }
+
+    const otp = String(randomInt(100000, 1000000));
+    const otpSalt = randomBytes(16).toString('hex');
+    const otpHash = hashOtpSecret(`${otpSalt}:${otp}`);
+
+    const emailResult = await sendPasswordResetOtpEmail({
+      to: email,
+      name: userRecord.displayName || undefined,
+      otp,
+      expiresMinutes: 10,
+    });
+
+    if (emailResult.status === 'pending_config') {
+      throw new HttpsError(
+        'failed-precondition',
+        'Email OTP service is not configured yet. Please set ORDER_SMTP_PASS (Gmail App Password) or RESEND_API_KEY in Cloud Functions.',
+      );
+    }
+    if (emailResult.status !== 'sent') {
+      throw new HttpsError(
+        'internal',
+        'Failed to deliver OTP email. Please try again shortly.',
+      );
+    }
+
+    await otpRef.set({
+      uid: userRecord.uid,
+      email,
+      otpSalt,
+      otpHash,
+      expiresAt: now + OTP_EXPIRY_MS,
+      attempts: 0,
+      verified: false,
+      resetTokenHash: null,
+      resetExpiresAt: null,
+      lastSentAt: now,
+      hourWindowStart: withinHour ? hourStart : now,
+      sendCountHour: prevSends + 1,
+      updatedAt: new Date(now).toISOString(),
+    });
+
+    return {
+      ok: true,
+      maskedEmail: maskEmailAddress(email),
+      expiresInSeconds: Math.floor(OTP_EXPIRY_MS / 1000),
+      resendCooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+    };
+  },
+);
+
+/**
+ * Verifies the 6-digit OTP sent to the user's email and returns a single-use
+ * short-lived `resetToken` required to set the new password.
+ */
+export const verifyPasswordResetOtp = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    const email = String(request.data?.email ?? '').trim().toLowerCase();
+    const otp = String(request.data?.otp ?? '').replace(/\D/g, '');
+    if (!email || !OTP_EMAIL_REGEX.test(email) || otp.length !== 6) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Enter your registered email and the 6-digit OTP code.',
+      );
+    }
+
+    const otpRef = db.collection(OTP_COLLECTION).doc(hashOtpSecret(email));
+    const snap = await otpRef.get();
+    if (!snap.exists) {
+      throw new HttpsError(
+        'not-found',
+        'No active OTP found. Please request a new code.',
+      );
+    }
+
+    const data = snap.data()!;
+    const now = Date.now();
+    if (now > Number(data.expiresAt ?? 0)) {
+      await otpRef.delete();
+      throw new HttpsError(
+        'deadline-exceeded',
+        'This OTP has expired. Please request a new code.',
+      );
+    }
+
+    const attempts = Number(data.attempts ?? 0);
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      await otpRef.delete();
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many incorrect attempts. Please request a new code.',
+      );
+    }
+
+    const expectedHash = String(data.otpHash ?? '');
+    const actualHash = hashOtpSecret(`${String(data.otpSalt ?? '')}:${otp}`);
+    if (!safeEqualHex(expectedHash, actualHash)) {
+      const nextAttempts = attempts + 1;
+      await otpRef.update({ attempts: nextAttempts });
+      const remaining = Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts);
+      throw new HttpsError(
+        'invalid-argument',
+        remaining > 0
+          ? `Incorrect OTP code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+          : 'Too many incorrect attempts. Please request a new code.',
+      );
+    }
+
+    const resetToken = randomBytes(24).toString('hex');
+    await otpRef.update({
+      verified: true,
+      resetTokenHash: hashOtpSecret(resetToken),
+      resetExpiresAt: now + OTP_EXPIRY_MS,
+      updatedAt: new Date(now).toISOString(),
+    });
+
+    return { ok: true, resetToken };
+  },
+);
+
+/**
+ * Sets a new Firebase Auth password after verifying the single-use `resetToken`.
+ */
+export const confirmPasswordResetWithOtp = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    const email = String(request.data?.email ?? '').trim().toLowerCase();
+    const resetToken = String(request.data?.resetToken ?? '').trim();
+    const newPassword = String(request.data?.newPassword ?? '');
+
+    if (!email || !resetToken) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Reset session is missing or invalid. Please verify your OTP again.',
+      );
+    }
+    if (newPassword.length < 6) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Password must be at least 6 characters.',
+      );
+    }
+
+    const otpRef = db.collection(OTP_COLLECTION).doc(hashOtpSecret(email));
+    const snap = await otpRef.get();
+    if (!snap.exists) {
+      throw new HttpsError(
+        'not-found',
+        'Reset session expired. Please request a new OTP.',
+      );
+    }
+
+    const data = snap.data()!;
+    const now = Date.now();
+    if (
+      data.verified !== true ||
+      now > Number(data.resetExpiresAt ?? 0) ||
+      !safeEqualHex(String(data.resetTokenHash ?? ''), hashOtpSecret(resetToken))
+    ) {
+      throw new HttpsError(
+        'permission-denied',
+        'Invalid or expired reset session. Please request a new OTP.',
+      );
+    }
+
+    const uid = String(data.uid ?? '');
+    if (!uid) {
+      throw new HttpsError('internal', 'Account reference missing.');
+    }
+
+    await adminAuth.updateUser(uid, { password: newPassword });
+    await db
+      .collection('users')
+      .doc(uid)
+      .set(
+        { mustChangePassword: false, updatedAt: new Date(now).toISOString() },
+        { merge: true },
+      );
+    await otpRef.delete();
+
+    return { ok: true };
+  },
+);
+
+async function assertNonAdminTargetCustomer(targetUid: string): Promise<{
+  userRef: FirebaseFirestore.DocumentReference;
+  userData: Record<string, unknown>;
+}> {
+  const userRef = db.collection('users').doc(targetUid);
+  const userSnap = await userRef.get();
+  const userData = (userSnap.data() as Record<string, unknown> | undefined) ?? {};
+  const userRole = String(userData.role ?? '');
+  const userEmail = String(userData.email ?? '').trim().toLowerCase();
+
+  if (
+    userRole === 'admin' ||
+    ALLOWED_BOOTSTRAP_ADMIN_EMAILS.has(userEmail)
+  ) {
+    throw new HttpsError(
+      'failed-precondition',
+      'Administrator accounts cannot be modified, suspended, or deleted here.',
+    );
+  }
+
+  try {
+    const authUser = await adminAuth.getUser(targetUid);
+    const claims = authUser.customClaims ?? {};
+    if (
+      claims.admin === true ||
+      claims.role === 'admin' ||
+      ALLOWED_BOOTSTRAP_ADMIN_EMAILS.has((authUser.email ?? '').trim().toLowerCase())
+    ) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Administrator accounts cannot be modified, suspended, or deleted here.',
+      );
+    }
+  } catch (err: unknown) {
+    if (err instanceof HttpsError) throw err;
+    const code = (err as { code?: string })?.code ?? '';
+    if (code !== 'auth/user-not-found') throw err;
+  }
+
+  return { userRef, userData };
+}
+
+/**
+ * Allows an admin to edit a customer's profile details (Firestore + Firebase Auth).
+ */
+export const adminUpdateCustomer = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+    const targetUid = String(request.data?.targetUid ?? '').trim();
+    const fullName = String(request.data?.fullName ?? '').trim();
+    const email = String(request.data?.email ?? '').trim().toLowerCase();
+    const phone = String(request.data?.phone ?? '').trim();
+    const city = String(request.data?.city ?? '').trim();
+    const addressSummary = String(request.data?.addressSummary ?? '').trim();
+
+    if (!targetUid) {
+      throw new HttpsError('invalid-argument', 'Customer ID is required.');
+    }
+    if (!fullName) {
+      throw new HttpsError('invalid-argument', 'Customer full name is required.');
+    }
+    if (email && !OTP_EMAIL_REGEX.test(email)) {
+      throw new HttpsError('invalid-argument', 'Enter a valid email address.');
+    }
+
+    const { userRef, userData } = await assertNonAdminTargetCustomer(targetUid);
+    const prevEmail = String(userData.email ?? '').trim().toLowerCase();
+
+    try {
+      const authPatch: { displayName?: string; email?: string } = {
+        displayName: fullName.slice(0, 100),
+      };
+      if (email && email !== prevEmail) {
+        authPatch.email = email;
+      }
+      await adminAuth.updateUser(targetUid, authPatch);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/email-already-exists') {
+        throw new HttpsError(
+          'already-exists',
+          'That email address is already linked to another account.',
+        );
+      }
+      if (code !== 'auth/user-not-found') {
+        throw new HttpsError(
+          'internal',
+          err instanceof Error ? err.message : 'Could not update Auth profile.',
+        );
+      }
+    }
+
+    const iso = new Date().toISOString();
+    const nextEmail = email || prevEmail;
+    await userRef.set(
+      {
+        id: targetUid,
+        fullName,
+        fullNameLower: fullName.toLowerCase(),
+        email: nextEmail,
+        emailLower: nextEmail.toLowerCase(),
+        phone,
+        city: city || String(userData.city ?? 'Bahrain'),
+        addressSummary:
+          addressSummary || String(userData.addressSummary ?? ''),
+        updatedAt: iso,
+      },
+      { merge: true },
+    );
+
+    return { ok: true, email: nextEmail };
+  },
+);
+
+/**
+ * Suspends or restores a customer account (disables Firebase Auth sign-in &
+ * revokes active refresh tokens when suspended).
+ */
+export const adminSetCustomerSuspended = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+    const targetUid = String(request.data?.targetUid ?? '').trim();
+    const suspended = Boolean(request.data?.suspended);
+    const reason = String(request.data?.reason ?? '').trim().slice(0, 240);
+
+    if (!targetUid) {
+      throw new HttpsError('invalid-argument', 'Customer ID is required.');
+    }
+
+    const { userRef } = await assertNonAdminTargetCustomer(targetUid);
+    const iso = new Date().toISOString();
+
+    try {
+      await adminAuth.updateUser(targetUid, { disabled: suspended });
+      if (suspended) {
+        await adminAuth.revokeRefreshTokens(targetUid);
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code !== 'auth/user-not-found') {
+        throw new HttpsError(
+          'internal',
+          err instanceof Error ? err.message : 'Could not update account status.',
+        );
+      }
+    }
+
+    await userRef.set(
+      {
+        suspended,
+        suspendedAt: suspended ? iso : null,
+        suspendedReason: suspended && reason ? reason : null,
+        updatedAt: iso,
+      },
+      { merge: true },
+    );
+
+    return { ok: true, suspended };
+  },
+);
+
+/**
+ * Permanently deletes a customer's Auth login, profile, and private subcollections,
+ * while anonymizing PII on historical orders so accounting totals remain intact.
+ */
+export const adminDeleteCustomer = onCall(
+  PUBLIC_CALLABLE_OPTIONS,
+  async (request) => {
+    await assertAdminCaller(request.auth);
+    const targetUid = String(request.data?.targetUid ?? '').trim();
+    if (!targetUid) {
+      throw new HttpsError('invalid-argument', 'Customer ID is required.');
+    }
+
+    const { userRef } = await assertNonAdminTargetCustomer(targetUid);
+    const iso = new Date().toISOString();
+
+    // Anonymize PII on historical orders while keeping non-personal accounting totals
+    const [ordersByUserIdSnap, ordersByCustomerIdSnap] = await Promise.all([
+      db.collection('orders').where('userId', '==', targetUid).get(),
+      db.collection('orders').where('customerId', '==', targetUid).get(),
+    ]);
+    const orderDocsMap = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    ordersByUserIdSnap.docs.forEach((d) => orderDocsMap.set(d.id, d));
+    ordersByCustomerIdSnap.docs.forEach((d) => orderDocsMap.set(d.id, d));
+    const uniqueOrderDocs = Array.from(orderDocsMap.values());
+
+    for (let i = 0; i < uniqueOrderDocs.length; i += 350) {
+      const batch = db.batch();
+      for (const ordDoc of uniqueOrderDocs.slice(i, i + 350)) {
+        const ordData = ordDoc.data() as Record<string, unknown>;
+        const addrObj = ordData.address as Record<string, unknown> | undefined;
+        const areaVal = String(
+          addrObj?.area ?? ordData.city ?? addrObj?.city ?? BAHRAIN_COUNTRY,
+        );
+        batch.update(ordDoc.ref, {
+          userId: 'deleted_user',
+          customerId: 'deleted_user',
+          customerName: 'Deleted User',
+          customerEmail: '',
+          customerPhone: '',
+          deliveryNotes: null,
+          addressLine: 'Removed upon account deletion',
+          address: {
+            id: 'redacted',
+            userId: 'deleted_user',
+            label: 'Other',
+            flatNo: '',
+            houseBuilding: '',
+            roadStreet: '',
+            area: areaVal,
+            country: BAHRAIN_COUNTRY,
+            recipientName: 'Deleted User',
+            phone: '',
+            street: 'Removed upon account deletion',
+            city: areaVal,
+            postalCode: '',
+            isDefault: false,
+          },
+          updatedAt: iso,
+        });
+      }
+      await batch.commit();
+    }
+
+    // Delete user subcollections
+    const subcols = ['addresses', 'cart', 'wishlist', 'notifications'];
+    for (const sub of subcols) {
+      const snap = await userRef.collection(sub).get();
+      for (let i = 0; i < snap.docs.length; i += 350) {
+        const batch = db.batch();
+        snap.docs.slice(i, i + 350).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+
+    const userExisted = (await userRef.get()).exists;
+    if (userExisted) {
+      await userRef.delete();
+      await db
+        .collection('analytics')
+        .doc('summary')
+        .set(
+          {
+            totalCustomers: FieldValue.increment(-1),
+            updatedAt: iso,
+          },
+          { merge: true },
+        );
+    }
+
+    try {
+      await adminAuth.deleteUser(targetUid);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code !== 'auth/user-not-found') {
+        throw new HttpsError(
+          'internal',
+          err instanceof Error ? err.message : 'Could not delete Auth account.',
+        );
+      }
+    }
+
+    return { ok: true, scrubbedOrders: uniqueOrderDocs.length };
   },
 );

@@ -13,13 +13,12 @@ import {
   Moon,
   Package,
   Phone,
-  RotateCcw,
   Search,
   Send,
   ShoppingBag,
   Smartphone,
   Sun,
-  Trash2,
+  Truck,
   Users,
   X,
 } from 'lucide-react';
@@ -27,8 +26,6 @@ import { useAdmin } from '../context/AdminContext';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { AdminSection } from '../types';
 import { InstallAppModal } from './InstallAppModal';
-import { RemoveMockDataModal } from './RemoveMockDataModal';
-import { ResetDataWarningModal } from './ResetDataWarningModal';
 import { StoreContactModal } from './StoreContactModal';
 
 interface NavItem {
@@ -36,6 +33,7 @@ interface NavItem {
   labelKey:
     | 'navDashboard'
     | 'navOrders'
+    | 'navDeliveryPartners'
     | 'navCategories'
     | 'navProducts'
     | 'navBanners'
@@ -47,6 +45,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', labelKey: 'navDashboard', icon: LayoutDashboard },
   { id: 'orders', labelKey: 'navOrders', icon: ShoppingBag },
+  { id: 'delivery_partners', labelKey: 'navDeliveryPartners', icon: Truck },
   { id: 'categories', labelKey: 'navCategories', icon: LayoutGrid },
   { id: 'products', labelKey: 'navProducts', icon: Package },
   { id: 'banners', labelKey: 'navBanners', icon: Megaphone },
@@ -68,6 +67,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
     toggleTheme,
     t,
     categories,
+    deliveryPartners,
     orders,
     activePipelineCount,
     pendingRecoveryCount,
@@ -75,15 +75,9 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
     browserAlertPermission,
     requestBrowserAlerts,
     exportSnapshot,
-    resetDataModalOpen,
-    setResetDataModalOpen,
-    mockDataRemoved,
-    mockDataSummary,
     storeContact,
     storeContactModalOpen,
     setStoreContactModalOpen,
-    removeMockModalOpen,
-    setRemoveMockModalOpen,
     adminUser,
     signOutAdmin,
     toast,
@@ -169,6 +163,8 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
             const badge =
               item.id === 'orders' && activePipelineCount > 0
                 ? activePipelineCount
+                : item.id === 'delivery_partners' && deliveryPartners.length > 0
+                  ? deliveryPartners.filter((p) => p.active).length
                 : item.id === 'categories'
                   ? categories.filter((c) => c.active).length
                   : item.id === 'products' && lowStockAlerts.length > 0
@@ -246,53 +242,13 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
           </span>
         </button>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={exportSnapshot}
-            className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white dark:hover:bg-[#253352]"
-          >
-            <Download className="h-3.5 w-3.5 text-[#0284C7]" />
-            <span className="truncate">{t('exportJson')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setResetDataModalOpen(true);
-            }}
-            className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-2.5 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEE2E2] dark:border-[#7F1D2C] dark:bg-[#4A1822]/70 dark:text-[#FECACA] dark:hover:bg-[#4A1822]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="truncate">{t('resetDemo')}</span>
-          </button>
-        </div>
-
         <button
           type="button"
-          onClick={() => {
-            setMobileMenuOpen(false);
-            setRemoveMockModalOpen(true);
-          }}
-          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-            mockDataRemoved && !mockDataSummary.hasAnyMockData
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-300'
-              : 'border-[#FCA5A5] bg-[#FFF1F2] text-[#9E1B2A] hover:bg-[#FFE4E6] dark:border-[#7F1D2C] dark:bg-[#3B121D] dark:text-[#FF8FA3]'
-          }`}
+          onClick={exportSnapshot}
+          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#F8FAFC] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-white dark:hover:bg-[#253352]"
         >
-          <span className="flex items-center gap-2 truncate">
-            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{t('removeMockData')}</span>
-          </span>
-          {mockDataSummary.hasAnyMockData ? (
-            <span className="rounded-full bg-[#9E1B2A] px-1.5 py-0.5 text-[10px] font-bold text-white">
-              Active
-            </span>
-          ) : (
-            <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              Clean
-            </span>
-          )}
+          <Download className="h-3.5 w-3.5 text-[#0284C7]" />
+          <span className="truncate">{t('exportJson')}</span>
         </button>
 
         {!isInstalled ? (
@@ -494,7 +450,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
                                   </p>
                                 </div>
                                 <span className="tabular-nums shrink-0 rounded-full bg-[#9E1B2A] px-2 py-0.5 font-bold text-white">
-                                  BD {ord.total.toFixed(2)}
+                                  BD {ord.total.toFixed(3)}
                                 </span>
                               </button>
                             ))}
@@ -537,7 +493,7 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
                                   </p>
                                 </div>
                                 <span className="tabular-nums shrink-0 rounded-full bg-[#0E3B66] px-2 py-0.5 font-bold text-white">
-                                  BD {ord.total.toFixed(2)}
+                                  BD {ord.total.toFixed(3)}
                                 </span>
                               </button>
                             ))}
@@ -736,16 +692,6 @@ export const LayoutShell: React.FC<{ children: React.ReactNode }> = ({
         onClose={() => setInstallGuideOpen(false)}
         isIos={isIos}
         language={language}
-      />
-
-      <RemoveMockDataModal
-        open={removeMockModalOpen}
-        onClose={() => setRemoveMockModalOpen(false)}
-      />
-
-      <ResetDataWarningModal
-        open={resetDataModalOpen}
-        onClose={() => setResetDataModalOpen(false)}
       />
 
       <StoreContactModal

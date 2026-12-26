@@ -10,6 +10,7 @@ import Svg, {
   Stop,
   Text as SvgText,
 } from 'react-native-svg';
+import { optimizeImageUrl } from '../utils/imageRegistry';
 import { CategoryBrandMeta } from '../data/catalog';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
@@ -31,22 +32,23 @@ export const BrandArtwork: React.FC<BrandArtworkProps> = ({
   accentColor = '#0284C7',
 }) => {
   const cleanUrl = imageUrl?.trim();
+  const optimizedUrl = cleanUrl ? optimizeImageUrl(cleanUrl) : '';
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
     setImgError(false);
-  }, [cleanUrl]);
+  }, [optimizedUrl]);
 
-  if (cleanUrl && /^(https?:|data:|file:)/i.test(cleanUrl) && !imgError) {
+  if (optimizedUrl && /^(https?:|data:|file:)/i.test(optimizedUrl) && !imgError) {
     return (
       <View style={styles.artworkStage}>
         <Image
-          source={{ uri: cleanUrl }}
+          source={{ uri: optimizedUrl }}
           style={styles.brandPhoto}
           contentFit="contain"
           cachePolicy="memory-disk"
           recyclingKey={brandId}
-          transition={150}
+          transition={100}
           onError={() => setImgError(true)}
         />
       </View>

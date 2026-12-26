@@ -142,6 +142,7 @@ const ProductCardBase: React.FC<ProductCardProps> = ({
             contentFit="cover"
             cachePolicy="memory-disk"
             recyclingKey={product.id}
+            transition={100}
           />
 
           {topLeftBadge ? (

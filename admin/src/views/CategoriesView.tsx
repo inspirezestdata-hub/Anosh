@@ -87,6 +87,7 @@ interface CategoryDraft {
   nameEn: string;
   nameAr: string;
   imageKey: string;
+  imageUrl?: string;
   accentHex: string;
   active: boolean;
   sortOrder: number;
@@ -103,6 +104,7 @@ export const CategoriesView: React.FC = () => {
     language,
     t,
     upsertCategory,
+    uploadImageAsset,
     moveCategoryOrder,
     toggleCategoryActive,
     deleteCategory,
@@ -117,6 +119,7 @@ export const CategoriesView: React.FC = () => {
   } = useAdmin();
 
   const [draft, setDraft] = useState<CategoryDraft | null>(null);
+  const [uploadingCatImg, setUploadingCatImg] = useState(false);
   const [slugEditedManually, setSlugEditedManually] = useState(false);
   const [brandModalDraft, setBrandModalDraft] =
     useState<BrandModalInitial | null>(null);
@@ -273,6 +276,7 @@ export const CategoriesView: React.FC = () => {
       nameEn: '',
       nameAr: '',
       imageKey: 'product-water-20l',
+      imageUrl: undefined,
       accentHex: '#9E1B2A',
       active: true,
       sortOrder: categories.length + 1,
@@ -287,6 +291,7 @@ export const CategoriesView: React.FC = () => {
       nameEn: cat.nameEn,
       nameAr: cat.nameAr,
       imageKey: cat.imageKey,
+      imageUrl: cat.imageUrl,
       accentHex: cat.accentHex,
       active: cat.active,
       sortOrder: cat.sortOrder,
@@ -311,6 +316,7 @@ export const CategoriesView: React.FC = () => {
         nameEn: draft.nameEn.trim(),
         nameAr: draft.nameAr.trim() || draft.nameEn.trim(),
         imageKey: draft.imageKey,
+        imageUrl: draft.imageUrl?.trim() || undefined,
         accentHex: draft.accentHex,
         active: draft.active,
         sortOrder: draft.sortOrder,
@@ -321,6 +327,7 @@ export const CategoriesView: React.FC = () => {
         nameEn: draft.nameEn.trim(),
         nameAr: draft.nameAr.trim() || draft.nameEn.trim(),
         imageKey: draft.imageKey,
+        imageUrl: draft.imageUrl?.trim() || undefined,
         accentHex: draft.accentHex,
         active: draft.active,
         sortOrder: draft.sortOrder,
@@ -396,8 +403,10 @@ export const CategoriesView: React.FC = () => {
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-[#EFF6FF]">
                   <img
-                    src={getImageUrl(cat.imageKey)}
+                    src={getImageUrl(cat.imageKey, cat.imageUrl)}
                     alt={cat.nameEn}
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
                   />
                   <span className="tabular-nums absolute top-1 left-1 rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-[#0F172A]">
@@ -441,8 +450,10 @@ export const CategoriesView: React.FC = () => {
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex min-w-0 items-center gap-3">
                       <img
-                        src={getImageUrl(cat.imageKey)}
+                        src={getImageUrl(cat.imageKey, cat.imageUrl)}
                         alt={cat.nameEn}
+                        loading="lazy"
+                        decoding="async"
                         className="h-11 w-11 shrink-0 rounded-lg border border-[#E2E8F0] object-cover dark:border-[#273552]"
                       />
                       <div className="min-w-0">
@@ -632,8 +643,10 @@ export const CategoriesView: React.FC = () => {
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <img
-                            src={getImageUrl(cat.imageKey)}
+                            src={getImageUrl(cat.imageKey, cat.imageUrl)}
                             alt={cat.nameEn}
+                            loading="lazy"
+                            decoding="async"
                             className="h-10 w-10 rounded-lg border border-[#E2E8F0] object-cover dark:border-[#273552]"
                           />
                           <div>
@@ -829,8 +842,10 @@ export const CategoriesView: React.FC = () => {
                       <div className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-1.5 dark:border-[#334155]">
                         {brand.imageUrl ? (
                           <img
-                            src={brand.imageUrl}
+                            src={getImageUrl('', brand.imageUrl)}
                             alt={brand.enName}
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-contain"
                           />
                         ) : (
@@ -1278,17 +1293,53 @@ export const CategoriesView: React.FC = () => {
             <div className="space-y-3.5 text-xs">
               <div className="flex items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFAFC] p-3 dark:border-[#273552] dark:bg-[#1E2A45]">
                 <img
-                  src={getImageUrl(draft.imageKey)}
+                  src={getImageUrl(draft.imageKey, draft.imageUrl)}
                   alt="Category preview"
                   className="h-14 w-14 rounded-xl object-cover shadow-xs"
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-[#0F172A] dark:text-white">
                     {draft.nameEn || 'Category Preview'}
                   </p>
                   <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                     {draft.nameAr || 'المعاينة بالعربية'}
                   </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-[10px] font-bold text-[#0E3B66] hover:bg-[#EFF6FF] dark:border-[#273552] dark:bg-[#151E32] dark:text-[#38BDF8]">
+                      <ImagePlus className="h-3 w-3" />
+                      <span>{uploadingCatImg ? 'Uploading...' : 'Upload Photo'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingCatImg}
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file || !draft) return;
+                          setUploadingCatImg(true);
+                          try {
+                            const slug = slugifyCategory(draft.id || draft.nameEn) || `cat_${Date.now()}`;
+                            const url = await uploadImageAsset('catalog', `cat-${slug}`, file);
+                            setDraft((prev) => (prev ? { ...prev, imageUrl: url } : null));
+                          } finally {
+                            setUploadingCatImg(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                    {draft.imageUrl ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((prev) => (prev ? { ...prev, imageUrl: undefined } : null))
+                        }
+                        className="cursor-pointer rounded-lg border border-[#FCA5A5] px-2 py-1 text-[10px] font-semibold text-[#B91C1C]"
+                      >
+                        Clear Photo
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 

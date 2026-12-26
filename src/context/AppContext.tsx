@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { Linking } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createUserWithEmailAndPassword,
@@ -88,6 +89,7 @@ import {
   sanitizeStoreBrandList,
   validateMinimumOrder,
 } from '../utils/orderLogic';
+import { optimizeImageUrl } from '../utils/imageRegistry';
 import {
   DEFAULT_STORE_CALL_NUMBER,
   DEFAULT_STORE_WHATSAPP_NUMBER,
@@ -200,6 +202,24 @@ interface AppContextValue {
   requestPasswordReset: (
     email: string,
   ) => Promise<ActionResult<{ emailSent: boolean }>>;
+  requestPasswordResetOtp: (
+    email: string,
+  ) => Promise<
+    ActionResult<{
+      maskedEmail: string;
+      expiresInSeconds: number;
+      resendCooldownSeconds: number;
+    }>
+  >;
+  verifyPasswordResetOtp: (
+    email: string,
+    otp: string,
+  ) => Promise<ActionResult<{ resetToken: string }>>;
+  confirmPasswordResetWithOtp: (
+    email: string,
+    resetToken: string,
+    newPassword: string,
+  ) => Promise<ActionResult>;
   submitAccountRecoveryRequest: (input: {
     fullName: string;
     phone: string;
@@ -329,6 +349,10 @@ function sanitizeCategoryMeta(raw: Record<string, unknown>, id: string): StoreCa
     nameEn: String(raw.nameEn ?? id),
     nameAr: String(raw.nameAr ?? raw.nameEn ?? id),
     imageKey: (raw.imageKey as StoreCategoryMeta['imageKey']) ?? 'product-water-20l',
+    imageUrl:
+      typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+        ? raw.imageUrl.trim()
+        : undefined,
     accentHex: String(raw.accentHex ?? '#9E1B2A'),
     active: raw.active !== false,
     sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : 99,
@@ -411,8 +435,20 @@ function normalizeOrderRecord(raw: Record<string, unknown>, docId: string): Orde
         ? raw.cancellationStatus
         : 'none',
     estimatedDelivery: String(raw.estimatedDelivery ?? 'Within 12 hours'),
+    assignedPartnerId:
+      typeof raw.assignedPartnerId === 'string' && raw.assignedPartnerId.trim()
+        ? raw.assignedPartnerId.trim()
+        : undefined,
     courierName: String(raw.courierName ?? 'Anosh Dispatch'),
     courierPhone: String(raw.courierPhone ?? '+973 3925 5091'),
+    courierVehicle:
+      typeof raw.courierVehicle === 'string' && raw.courierVehicle.trim()
+        ? raw.courierVehicle.trim()
+        : undefined,
+    assignedAt:
+      typeof raw.assignedAt === 'string' && raw.assignedAt.trim()
+        ? raw.assignedAt.trim()
+        : undefined,
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
     timeline,
   };
@@ -487,6 +523,26 @@ const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
   const categoriesRef = useRef<StoreCategoryMeta[]>(DEFAULT_CATEGORIES);
   const waterVolumesRef = useRef<WaterVolumeCategory[]>(waterVolumeCategories);
   const recentSearchesLoadedRef = useRef<boolean>(false);
+  const prefetchedUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const candidates: string[] = [];
+    for (const c of categories) {
+      if (c.imageUrl && /^https?:\/\//i.test(c.imageUrl)) {
+        candidates.push(optimizeImageUrl(c.imageUrl));
+      }
+    }
+    for (const p of products) {
+      if ((p.isFeatured || p.isBestSeller) && p.imageUrl && /^https?:\/\//i.test(p.imageUrl)) {
+        candidates.push(optimizeImageUrl(p.imageUrl));
+      }
+      if (candidates.length >= 28) break;
+    }
+    const fresh = candidates.filter((u) => !prefetchedUrlsRef.current.has(u));
+    if (fresh.length === 0) return;
+    fresh.forEach((u) => prefetchedUrlsRef.current.add(u));
+    ExpoImage.prefetch(fresh, 'memory-disk').catch(() => {});
+  }, [categories, products]);
 
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
@@ -1423,6 +1479,99 @@ const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
     [showToast],
   );
 
+  const requestPasswordResetOtp = useCallback(
+    async (
+      email: string,
+    ): Promise<
+      ActionResult<{
+        maskedEmail: string;
+        expiresInSeconds: number;
+        resendCooldownSeconds: number;
+      }>
+    > => {
+      try {
+        const fn = callFunction<
+          { email: string },
+          {
+            ok: boolean;
+            maskedEmail: string;
+            expiresInSeconds: number;
+            resendCooldownSeconds: number;
+          }
+        >('requestPasswordResetOtp');
+        const res = await fn({ email: email.trim().toLowerCase() });
+        showToast('OTP Sent', `Verification code sent to ${res.data.maskedEmail}`);
+        return {
+          ok: true,
+          data: {
+            maskedEmail: res.data.maskedEmail,
+            expiresInSeconds: res.data.expiresInSeconds,
+            resendCooldownSeconds: res.data.resendCooldownSeconds,
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatFirebaseError(err, 'Could not send OTP email.'),
+        };
+      }
+    },
+    [showToast],
+  );
+
+  const verifyPasswordResetOtp = useCallback(
+    async (
+      email: string,
+      otp: string,
+    ): Promise<ActionResult<{ resetToken: string }>> => {
+      try {
+        const fn = callFunction<
+          { email: string; otp: string },
+          { ok: boolean; resetToken: string }
+        >('verifyPasswordResetOtp');
+        const res = await fn({
+          email: email.trim().toLowerCase(),
+          otp: otp.replace(/\D/g, ''),
+        });
+        return { ok: true, data: { resetToken: res.data.resetToken } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatFirebaseError(err, 'Invalid or expired OTP code.'),
+        };
+      }
+    },
+    [],
+  );
+
+  const confirmPasswordResetWithOtp = useCallback(
+    async (
+      email: string,
+      resetToken: string,
+      newPassword: string,
+    ): Promise<ActionResult> => {
+      try {
+        const fn = callFunction<
+          { email: string; resetToken: string; newPassword: string },
+          { ok: boolean }
+        >('confirmPasswordResetWithOtp');
+        await fn({
+          email: email.trim().toLowerCase(),
+          resetToken,
+          newPassword,
+        });
+        showToast('Password Updated', 'Sign in with your new password.');
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatFirebaseError(err, 'Could not update password.'),
+        };
+      }
+    },
+    [showToast],
+  );
+
   const submitAccountRecoveryRequest = useCallback(
     async (input: {
       fullName: string;
@@ -1779,7 +1928,10 @@ const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
             : [...base, savedAddress];
         });
 
-        showToast('Address Saved', `${input.label} • ${input.city}`);
+        showToast(
+          'Address Saved',
+          `${input.customLabel || input.label} • ${input.area || input.city}`,
+        );
         return { ok: true, data: savedAddress };
       } catch (err) {
         const errorMsg = formatFirebaseError(
@@ -2400,6 +2552,9 @@ const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
       loginDemoUser,
       register,
       requestPasswordReset,
+      requestPasswordResetOtp,
+      verifyPasswordResetOtp,
+      confirmPasswordResetWithOtp,
       submitAccountRecoveryRequest,
       logout,
       updateProfile,
@@ -2454,6 +2609,9 @@ const AppStateProvider: React.FC<AppStateProviderProps> = React.memo(({
       loginDemoUser,
       register,
       requestPasswordReset,
+      requestPasswordResetOtp,
+      verifyPasswordResetOtp,
+      confirmPasswordResetWithOtp,
       submitAccountRecoveryRequest,
       logout,
       updateProfile,

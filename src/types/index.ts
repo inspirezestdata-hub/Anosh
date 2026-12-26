@@ -8,6 +8,7 @@ export type ProductCategory =
   | 'juices'
   | 'cakes_bakes'
   | 'tissue'
+  | 'baby_care'
   | 'offers';
 
 export type WaterSubCategory =
@@ -48,6 +49,11 @@ export type TissueSubCategory =
   | 'facial_tissue'
   | 'kitchen_rolls';
 
+export type BabyCareSubCategory =
+  | 'all'
+  | 'baby_diapers'
+  | 'baby_pants';
+
 export type OfferSubCategory =
   | 'all'
   | 'bundle_deals'
@@ -61,6 +67,7 @@ export type ProductSubCategory =
   | JuiceSubCategory
   | BakerySubCategory
   | TissueSubCategory
+  | BabyCareSubCategory
   | OfferSubCategory;
 
 export type ImageKey =
@@ -101,6 +108,7 @@ export interface ProductVariation {
 export interface Product {
   id: string;
   name: string;
+  nameAr?: string;
   tagline: string;
   category: ProductCategory;
   subCategory: Exclude<ProductSubCategory, 'all'>;
@@ -138,6 +146,7 @@ export interface StoreCategoryMeta {
   nameEn: string;
   nameAr: string;
   imageKey: ImageKey;
+  imageUrl?: string;
   accentHex: string;
   active: boolean;
   sortOrder: number;
@@ -190,8 +199,16 @@ export interface DeliveryAddress {
   userId: string;
   label: AddressLabel;
   customLabel?: string;
+  flatNo?: string;
+  houseBuilding?: string;
+  roadStreet?: string;
+  area?: string;
+  country?: string;
+  /** @deprecated Legacy field kept optional for existing saved addresses */
   houseNumber?: string;
+  /** @deprecated Legacy field kept optional for existing saved addresses */
   floorNumber?: string;
+  /** @deprecated Legacy field kept optional for existing saved addresses */
   buildingStreet?: string;
   recipientName: string;
   phone: string;
@@ -199,7 +216,7 @@ export interface DeliveryAddress {
   landmark?: string;
   photoUri?: string;
   city: string;
-  postalCode: string;
+  postalCode?: string;
   isDefault: boolean;
 }
 
@@ -268,8 +285,11 @@ export interface Order {
   cancellationRequestedAt?: string;
   cancellationStatus?: CancellationReviewStatus;
   estimatedDelivery: string;
+  assignedPartnerId?: string;
   courierName: string;
   courierPhone: string;
+  courierVehicle?: string;
+  assignedAt?: string;
   createdAt: string;
   timeline: OrderTimelineEvent[];
 }

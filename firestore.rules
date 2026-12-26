@@ -74,6 +74,11 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // Delivery partners roster (private courier phones, vehicles & notes; admin-only)
+    match /deliveryPartners/{partnerId} {
+      allow read, write: if isAdmin();
+    }
+
     // Internal sequence counters (Cloud Functions Admin SDK only)
     match /counters/{docId} {
       allow read, write: if false;
@@ -88,6 +93,11 @@ service cloud.firestore {
     match /settings/{docId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    // Store-wide revenue, order count, and category revenue summaries (admin-only)
+    match /analytics/{docId} {
+      allow read, write: if isAdmin();
     }
   }
 }

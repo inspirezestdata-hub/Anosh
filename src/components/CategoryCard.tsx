@@ -7,7 +7,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
 import { FONTS, RADII, SHADOWS } from '../theme/tokens';
 import { ImageKey, Product, ProductCategory, StoreCategoryMeta } from '../types';
-import { IMAGE_REGISTRY } from '../utils/imageRegistry';
+import { resolveMediaSource } from '../utils/imageRegistry';
 
 interface CategoryCardProps {
   id: ProductCategory;
@@ -15,6 +15,7 @@ interface CategoryCardProps {
   countLabel: string;
   iconName: keyof typeof Ionicons.glyphMap;
   imageKey: ImageKey;
+  imageUrl?: string;
   active?: boolean;
   compact?: boolean;
   accessibilityLabel: string;
@@ -72,6 +73,12 @@ export const CATEGORY_CARDS: readonly CategoryConfigItem[] = [
     imageKey: 'product-tissue',
   },
   {
+    id: 'baby_care',
+    title: 'Baby Care',
+    iconName: 'happy',
+    imageKey: 'product-tissue',
+  },
+  {
     id: 'offers',
     title: 'Anosh Offers',
     iconName: 'pricetag',
@@ -85,6 +92,7 @@ const CategoryCardBase: React.FC<CategoryCardProps> = ({
   countLabel,
   iconName,
   imageKey,
+  imageUrl,
   active = false,
   compact = false,
   accessibilityLabel,
@@ -119,11 +127,12 @@ const CategoryCardBase: React.FC<CategoryCardProps> = ({
         ]}
       >
         <Image
-          source={IMAGE_REGISTRY[imageKey] ?? IMAGE_REGISTRY['product-water-20l']}
+          source={resolveMediaSource(imageKey, imageUrl)}
           style={styles.image}
           contentFit="cover"
           cachePolicy="memory-disk"
-          recyclingKey={imageKey}
+          recyclingKey={imageUrl || imageKey}
+          transition={100}
         />
 
         <View
@@ -184,6 +193,7 @@ const DEFAULT_ICON_BY_ID: Record<ProductCategory, keyof typeof Ionicons.glyphMap
   juices: 'nutrition',
   cakes_bakes: 'cafe',
   tissue: 'layers',
+  baby_care: 'happy',
   offers: 'pricetag',
 };
 
@@ -205,6 +215,7 @@ const CategoryCardGridBase: React.FC<CategoryCardGridProps> = ({
       juices: 0,
       cakes_bakes: 0,
       tissue: 0,
+      baby_care: 0,
       offers: 0,
     };
     for (const product of products) {
@@ -220,6 +231,7 @@ const CategoryCardGridBase: React.FC<CategoryCardGridProps> = ({
         title: getCategoryLabel(item.id, item.title),
         iconName: item.iconName,
         imageKey: item.imageKey,
+        imageUrl: undefined as string | undefined,
       }));
     }
     return [...categories]
@@ -233,6 +245,7 @@ const CategoryCardGridBase: React.FC<CategoryCardGridProps> = ({
             : c.nameEn || getCategoryLabel(c.id, c.nameEn),
         iconName: DEFAULT_ICON_BY_ID[c.id] ?? 'pricetag',
         imageKey: c.imageKey,
+        imageUrl: c.imageUrl,
       }));
   }, [categories, getCategoryLabel, language]);
 
@@ -258,6 +271,7 @@ const CategoryCardGridBase: React.FC<CategoryCardGridProps> = ({
                 countLabel={`${count}`}
                 iconName={item.iconName}
                 imageKey={item.imageKey}
+                imageUrl={item.imageUrl}
                 active={selectedCategory === item.id}
                 compact={compact}
                 accessibilityLabel={`${item.title}, ${count}`}

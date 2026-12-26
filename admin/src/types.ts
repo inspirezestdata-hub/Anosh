@@ -3,6 +3,7 @@ export type ProductCategory = string;
 export type AdminSection =
   | 'dashboard'
   | 'orders'
+  | 'delivery_partners'
   | 'categories'
   | 'products'
   | 'banners'
@@ -35,6 +36,8 @@ export interface ProductVariation {
 export interface Product {
   id: string;
   name: string;
+  nameAr?: string;
+  nameArAuto?: boolean;
   tagline: string;
   category: ProductCategory;
   subCategory: string;
@@ -60,6 +63,21 @@ export interface OrderItem {
   quantity: number;
 }
 
+export type DeliveryVehicleType = 'van' | 'pickup' | 'car' | 'bike';
+
+export interface DeliveryPartner {
+  id: string;
+  name: string;
+  phone: string;
+  vehicleType: DeliveryVehicleType;
+  vehiclePlate?: string;
+  zone?: string;
+  notes?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -68,6 +86,7 @@ export interface Order {
   customerPhone: string;
   city: string;
   addressLine: string;
+  addressLines?: string[];
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
@@ -79,7 +98,11 @@ export interface Order {
   cancellationRequested?: boolean;
   cancellationRequestedAt?: string;
   cancellationStatus?: 'none' | 'in_review' | 'approved' | 'declined';
+  assignedPartnerId?: string;
   courierName: string;
+  courierPhone?: string;
+  courierVehicle?: string;
+  assignedAt?: string;
   createdAt: string;
   deliveryWindow: string;
 }
@@ -92,10 +115,12 @@ export interface AdminBanner {
   badge: string;
   ctaLabel: string;
   targetCategory: ProductCategory | 'all';
+  targetProductId?: string;
   tone: 'red' | 'blue';
   imageKey: string;
   imageUrl?: string;
   active: boolean;
+  sortOrder?: number;
 }
 
 export interface AdminUserState {
@@ -114,6 +139,14 @@ export interface CustomerRecord {
   joinedAt: string;
   notificationsEnabled?: boolean;
   pushTokensCount?: number;
+  ordersCount?: number;
+  totalSpend?: number;
+  lastOrderNumber?: string;
+  emailLower?: string;
+  fullNameLower?: string;
+  suspended?: boolean;
+  suspendedAt?: string;
+  suspendedReason?: string;
 }
 
 export type RecoveryRequestStatus = 'pending' | 'resolved' | 'dismissed';
@@ -148,6 +181,7 @@ export interface CategoryMeta {
   nameEn: string;
   nameAr: string;
   imageKey: string;
+  imageUrl?: string;
   accentHex: string;
   active: boolean;
   sortOrder: number;

@@ -20,6 +20,10 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { DeliveryAddress, RootStackParamList } from '../../types';
+import {
+  formatBahrainAddressInline,
+  formatBahrainAddressLines,
+} from '../../utils/orderLogic';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ManageAddresses'>;
 
@@ -28,7 +32,7 @@ export const ManageAddressesScreen: React.FC<Props> = ({
   route,
 }) => {
   const { colors } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const {
     currentUser,
     addresses,
@@ -222,9 +226,8 @@ export const ManageAddressesScreen: React.FC<Props> = ({
                   <Text
                     style={[styles.streetText, { color: colors.textSecondary }]}
                   >
-                    {addr.street}
-                    {addr.landmark ? `, ${addr.landmark}` : ''}, {addr.city} -{' '}
-                    {addr.postalCode}
+                    {formatBahrainAddressLines(addr, language).join('\n')}
+                    {addr.landmark ? `\n${addr.landmark}` : ''}
                   </Text>
 
                   <View style={styles.cardActionsRow}>
@@ -281,7 +284,7 @@ export const ManageAddressesScreen: React.FC<Props> = ({
       <ConfirmModal
         visible={Boolean(deleteTarget)}
         title="Delete Address?"
-        message={`Remove ${deleteTarget?.customLabel || deleteTarget?.label || ''} (${deleteTarget?.street ?? ''}) from your saved delivery addresses?`}
+        message={`Remove ${deleteTarget?.customLabel || deleteTarget?.label || ''} (${formatBahrainAddressInline(deleteTarget, language)}) from your saved delivery addresses?`}
         confirmLabel="Delete Address"
         tone="red"
         icon="trash-outline"

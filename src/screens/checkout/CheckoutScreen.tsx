@@ -26,6 +26,8 @@ import { DeliverySpeed, RootStackParamList } from '../../types';
 import {
   calculateCartTotals,
   findVariation,
+  formatBahrainAddressInline,
+  formatBahrainAddressLines,
   validateMinimumOrder,
 } from '../../utils/orderLogic';
 import {
@@ -40,7 +42,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Checkout'>;
 
 export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useTheme();
-  const { t } = useLanguage();
+  const { t, getProductCopy, language } = useLanguage();
   const insets = useSafeAreaInsets();
   const {
     currentUser,
@@ -100,7 +102,7 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
   const isBelowMinimum = checkoutTotals.subtotal < MIN_ORDER_AMOUNT;
   const remainingForMinimum = Math.max(
     0,
-    Number((MIN_ORDER_AMOUNT - checkoutTotals.subtotal).toFixed(2)),
+    Number((MIN_ORDER_AMOUNT - checkoutTotals.subtotal).toFixed(3)),
   );
 
   const [submitting, setSubmitting] = useState(false);
@@ -435,11 +437,12 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
                       { color: colors.textSecondary },
                     ]}
                   >
-                    {activeAddress.street}
+                    {formatBahrainAddressLines(activeAddress, language).join(
+                      '\n',
+                    )}
                     {activeAddress.landmark
-                      ? `, ${activeAddress.landmark}`
+                      ? `\n${activeAddress.landmark}`
                       : ''}
-                    , {activeAddress.city} - {activeAddress.postalCode}
                   </Text>
                 </View>
               ) : (
@@ -504,7 +507,7 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
                             ]}
                             numberOfLines={1}
                           >
-                            {addr.street}, {addr.city}
+                            {formatBahrainAddressInline(addr, language)}
                           </Text>
                         </View>
                       </Pressable>
@@ -908,7 +911,7 @@ export const CheckoutScreen: React.FC<Props> = ({ navigation }) => {
                             ]}
                             numberOfLines={1}
                           >
-                            {product.name}
+                            {getProductCopy(product).name}
                           </Text>
                           <Text
                             style={[

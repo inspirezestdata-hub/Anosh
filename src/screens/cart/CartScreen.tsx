@@ -79,7 +79,7 @@ export const CartScreen: React.FC<Props> = ({ navigation }) => {
     cartTotals.subtotal > 0 && cartTotals.subtotal < MIN_ORDER_AMOUNT;
   const remainingForMinimum = Math.max(
     0,
-    Number((MIN_ORDER_AMOUNT - cartTotals.subtotal).toFixed(2)),
+    Number((MIN_ORDER_AMOUNT - cartTotals.subtotal).toFixed(3)),
   );
 
   return (

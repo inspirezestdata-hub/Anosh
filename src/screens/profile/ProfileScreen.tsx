@@ -39,6 +39,10 @@ import {
   RootStackParamList,
 } from '../../types';
 import {
+  formatBahrainAddressInline,
+  formatBahrainAddressLines,
+} from '../../utils/orderLogic';
+import {
   formatStoreTelUrl,
   formatStoreWhatsAppDigits,
 } from '../../utils/validation';
@@ -50,7 +54,7 @@ type Props = CompositeScreenProps<
 
 export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark, toggleThemeMode } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
@@ -456,13 +460,12 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
                   </View>
                 </View>
 
-                <Text style={[styles.addrStreet, { color: colors.textPrimary }]}>
-                  {selectedAddress.street}
-                </Text>
                 <Text
-                  style={[styles.addrCity, { color: colors.textSecondary }]}
+                  style={[styles.addrStreet, { color: colors.textPrimary }]}
                 >
-                  {selectedAddress.city}, {selectedAddress.postalCode}
+                  {formatBahrainAddressLines(selectedAddress, language).join(
+                    '\n',
+                  )}
                 </Text>
                 {selectedAddress.landmark ? (
                   <Text
@@ -1078,8 +1081,8 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         message={
           deleteTarget
             ? t('profile.deleteAddrMsg', {
-                label: deleteTarget.label,
-                street: deleteTarget.street,
+                label: deleteTarget.customLabel || deleteTarget.label,
+                street: formatBahrainAddressInline(deleteTarget, language),
               })
             : ''
         }

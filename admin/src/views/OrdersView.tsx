@@ -1,9 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   MapPin,
+  MessageCircle,
   Phone,
+  RefreshCw,
+  Send,
   Truck,
+  UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
@@ -11,13 +16,19 @@ import { OrderStatusBadge, OrderStatusSelect } from '../components/StatusBadge';
 import { useAdmin } from '../context/AdminContext';
 import { formatBhd, getImageUrl } from '../data/seed';
 import { getStatusLabel } from '../i18n/strings';
-import { Order, OrderStatus } from '../types';
+import { DeliveryPartner, Order, OrderStatus } from '../types';
+import {
+  buildDriverDispatchWhatsAppUrl,
+  formatOrderBahrainLines,
+  isOrderAssignedToPartner,
+} from '../utils/deliveryDispatch';
 
-type OrderTabFilter = 'all' | 'cancel_requests' | OrderStatus;
+type OrderTabFilter = 'all' | 'cancel_requests' | 'unassigned' | OrderStatus;
 
 const STATUS_TABS: OrderTabFilter[] = [
   'all',
   'cancel_requests',
+  'unassigned',
   'accepted',
   'processing',
   'on_the_way',
@@ -46,31 +57,115 @@ function isTerminalStatus(status: OrderStatus): boolean {
 export const OrdersView: React.FC = () => {
   const {
     orders,
+    totalOrdersCount,
+    serverStatusCounts,
+    loadOrdersForStatus,
+    hasMoreOrders,
+    loadingMoreOrders,
+    searchingOrders,
+    loadMoreOrders,
+    searchOrdersByQuery,
+    clearOrderSearch,
+    deliveryPartners,
     language,
     t,
     globalQuery,
     updatingOrderIds,
     updateOrderStatus,
+    markOrdersDeliveredBulk,
+    assignDeliveryPartner,
+    setSection,
   } = useAdmin();
 
   const [statusFilter, setStatusFilter] = useState<OrderTabFilter>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [draftPartnerId, setDraftPartnerId] = useState<string>('');
+  const [notifyCustomerOnAssign, setNotifyCustomerOnAssign] = useState<boolean>(true);
+  const [bulkDeliverModalOpen, setBulkDeliverModalOpen] = useState(false);
+  const [bulkDelivering, setBulkDelivering] = useState(false);
+
+  const activePartners = useMemo(
+    () => deliveryPartners.filter((p) => p.active),
+    [deliveryPartners],
+  );
+
+  const resolvePartnerOptionsForOrder = (order: Order): DeliveryPartner[] => {
+    if (!order.assignedPartnerId) return activePartners;
+    const existsInActive = activePartners.some(
+      (p) => p.id === order.assignedPartnerId,
+    );
+    if (existsInActive) return activePartners;
+    const assigned = deliveryPartners.find(
+      (p) => p.id === order.assignedPartnerId,
+    );
+    return assigned ? [assigned, ...activePartners] : activePartners;
+  };
 
   const pendingCancelRequestsCount = useMemo(
     () => orders.filter(isActiveCancelRequest).length,
     [orders],
   );
 
+  const unassignedOrdersCount = useMemo(
+    () =>
+      orders.filter(
+        (o) => !isTerminalStatus(o.status) && !isOrderAssignedToPartner(o),
+      ).length,
+    [orders],
+  );
+
+  const bulkEligibleOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.status === 'accepted' ||
+          o.status === 'processing' ||
+          (!isTerminalStatus(o.status) && !isOrderAssignedToPartner(o)),
+      ),
+    [orders],
+  );
+
+  const bulkBreakdown = useMemo(() => {
+    let confirmed = 0;
+    let processing = 0;
+    let otherUnassigned = 0;
+    for (const o of bulkEligibleOrders) {
+      if (o.status === 'accepted') confirmed += 1;
+      else if (o.status === 'processing') processing += 1;
+      else otherUnassigned += 1;
+    }
+    return { confirmed, processing, otherUnassigned };
+  }, [bulkEligibleOrders]);
+
+  const handleConfirmBulkDeliver = async () => {
+    if (bulkDelivering || bulkEligibleOrders.length === 0) return;
+    setBulkDelivering(true);
+    try {
+      const res = await markOrdersDeliveredBulk(
+        bulkEligibleOrders.map((o) => o.id),
+      );
+      if (res.ok) {
+        setBulkDeliverModalOpen(false);
+      }
+    } finally {
+      setBulkDelivering(false);
+    }
+  };
+
   const filteredOrders = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
     return orders.filter((o) => {
       if (statusFilter === 'cancel_requests') {
         if (!isActiveCancelRequest(o)) return false;
+      } else if (statusFilter === 'unassigned') {
+        if (isTerminalStatus(o.status) || isOrderAssignedToPartner(o)) {
+          return false;
+        }
       } else if (statusFilter !== 'all' && o.status !== statusFilter) {
         return false;
       }
       if (!q) return true;
-      return `${o.orderNumber} ${o.customerName} ${o.city} ${o.items
+      return `${o.orderNumber} ${o.customerName} ${o.city} ${o.courierName} ${o.courierPhone ?? ''} ${o.items
         .map((i) => i.productName)
         .join(' ')}`
         .toLowerCase()
@@ -78,10 +173,30 @@ export const OrdersView: React.FC = () => {
     });
   }, [globalQuery, orders, statusFilter]);
 
+  useEffect(() => {
+    const trimmed = globalQuery.trim();
+    if (trimmed.length < 3) {
+      clearOrderSearch();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void searchOrdersByQuery(trimmed);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [clearOrderSearch, globalQuery, searchOrdersByQuery]);
+
   const selectedOrder: Order | null = useMemo(
     () => orders.find((o) => o.id === selectedOrderId) ?? null,
     [orders, selectedOrderId],
   );
+
+  useEffect(() => {
+    if (!selectedOrder) {
+      setDraftPartnerId('');
+      return;
+    }
+    setDraftPartnerId(selectedOrder.assignedPartnerId ?? '');
+  }, [selectedOrder?.id, selectedOrder?.assignedPartnerId]);
 
   return (
     <div className="space-y-5">
@@ -94,6 +209,22 @@ export const OrdersView: React.FC = () => {
             {t('recentOrdersSub')}
           </p>
         </div>
+
+        {bulkEligibleOrders.length > 0 ? (
+          <button
+            type="button"
+            disabled={bulkDelivering}
+            onClick={() => setBulkDeliverModalOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#166534] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#14532D] disabled:cursor-wait disabled:opacity-60"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>
+              {language === 'ar'
+                ? `تعيين الكل كمُسلّم (${bulkEligibleOrders.length})`
+                : `Mark Unassigned / Confirmed / Processing Delivered (${bulkEligibleOrders.length})`}
+            </span>
+          </button>
+        ) : null}
       </div>
 
       {/* Active Cancellation Request Banner */}
@@ -128,16 +259,29 @@ export const OrdersView: React.FC = () => {
         {STATUS_TABS.map((status) => {
           const count =
             status === 'all'
-              ? orders.length
+              ? totalOrdersCount
               : status === 'cancel_requests'
                 ? pendingCancelRequestsCount
-                : orders.filter((o) => o.status === status).length;
+                : status === 'unassigned'
+                  ? unassignedOrdersCount
+                  : serverStatusCounts
+                    ? (serverStatusCounts[status] ?? 0)
+                    : orders.filter((o) => o.status === status).length;
           const active = statusFilter === status;
           return (
             <button
               key={status}
               type="button"
-              onClick={() => setStatusFilter(status)}
+              onClick={() => {
+                setStatusFilter(status);
+                if (
+                  status === 'delivered' ||
+                  status === 'rejected' ||
+                  status === 'cancelled'
+                ) {
+                  void loadOrdersForStatus(status);
+                }
+              }}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                 active
                   ? 'border-[#9E1B2A] bg-[#9E1B2A] text-white'
@@ -151,7 +295,9 @@ export const OrdersView: React.FC = () => {
                   ? t('allStatuses')
                   : status === 'cancel_requests'
                     ? t('cancellationRequestsTab')
-                    : getStatusLabel(language, status)}
+                    : status === 'unassigned'
+                      ? t('unassignedOrdersFilter')
+                      : getStatusLabel(language, status)}
               </span>
               <span
                 className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -227,12 +373,51 @@ export const OrdersView: React.FC = () => {
 
                 <div className="flex items-center justify-between gap-3 border-t border-[#E2E8F0] pt-2.5 dark:border-[#273552]">
                   <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                    COD (Cash or BenefitPay)
+                    {isOrderAssignedToPartner(order)
+                      ? `${order.courierName}${order.courierPhone ? ` • ${order.courierPhone}` : ''}`
+                      : t('unassignedLabel')}
                   </span>
                   <span className="tabular-nums shrink-0 text-sm font-extrabold text-[#0F172A] dark:text-white">
                     {formatBhd(order.total)}
                   </span>
                 </div>
+
+                {!isTerminalStatus(order.status) ? (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={order.assignedPartnerId ?? ''}
+                      disabled={Boolean(updatingOrderIds[order.id])}
+                      aria-label={t('deliveryPartnerLabel')}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        void assignDeliveryPartner({
+                          orderId: order.id,
+                          partnerId: nextId || null,
+                        });
+                      }}
+                      className="min-w-0 flex-1 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-semibold text-[#0F172A] outline-none focus:border-[#9E1B2A] disabled:opacity-60 dark:border-[#273552] dark:bg-[#151E32] dark:text-white"
+                    >
+                      <option value="">{t('unassignedLabel')}</option>
+                      {resolvePartnerOptionsForOrder(order).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.phone})
+                        </option>
+                      ))}
+                    </select>
+                    {isOrderAssignedToPartner(order) && order.courierPhone ? (
+                      <a
+                        href={buildDriverDispatchWhatsAppUrl(order.courierPhone, order)}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={t('sendWhatsAppDispatch')}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#DCFCE7] px-2.5 py-2 text-[11px] font-bold text-[#166534] hover:bg-[#BBF7D0] dark:bg-[#14532D] dark:text-[#BBF7D0]"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>WA</span>
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <div className="flex flex-wrap items-center gap-2">
                   {isActiveCancelRequest(order) ? (
@@ -282,12 +467,13 @@ export const OrdersView: React.FC = () => {
         </div>
 
         <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[780px] text-left text-xs">
+          <table className="w-full min-w-[920px] text-left text-xs">
             <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-[#94A3B8]">
               <tr>
                 <th className="px-4 py-3 font-semibold">Order ID</th>
                 <th className="px-4 py-3 font-semibold">Customer &amp; City</th>
                 <th className="px-4 py-3 font-semibold">Items</th>
+                <th className="px-4 py-3 font-semibold">{t('deliveryPartnerLabel')}</th>
                 <th className="px-4 py-3 font-semibold">Total (COD)</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 text-right font-semibold">Actions</th>
@@ -297,7 +483,7 @@ export const OrdersView: React.FC = () => {
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="py-10 text-center text-sm text-[#64748B]"
                   >
                     {t('noResults')}
@@ -343,6 +529,63 @@ export const OrdersView: React.FC = () => {
                         )}
                         <span>{order.deliveryWindow}</span>
                       </div>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      {!isTerminalStatus(order.status) ? (
+                        <div className="flex min-w-[165px] items-center gap-1.5">
+                          <select
+                            value={order.assignedPartnerId ?? ''}
+                            disabled={Boolean(updatingOrderIds[order.id])}
+                            aria-label={t('deliveryPartnerLabel')}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              void assignDeliveryPartner({
+                                orderId: order.id,
+                                partnerId: nextId || null,
+                              });
+                            }}
+                            className={`min-w-0 flex-1 cursor-pointer rounded-lg border px-2 py-1.5 text-[11px] font-semibold outline-none focus:border-[#9E1B2A] disabled:cursor-wait disabled:opacity-60 ${
+                              isOrderAssignedToPartner(order)
+                                ? 'border-[#CBD5E1] bg-white text-[#0F172A] dark:border-[#334155] dark:bg-[#1E2A45] dark:text-white'
+                                : 'border-[#FCD34D] bg-[#FEF3C7]/70 text-[#92400E] dark:border-[#B45309] dark:bg-[#78350F]/35 dark:text-[#FDE68A]'
+                            }`}
+                          >
+                            <option value="">{t('unassignedLabel')}</option>
+                            {resolvePartnerOptionsForOrder(order).map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          {isOrderAssignedToPartner(order) && order.courierPhone ? (
+                            <a
+                              href={buildDriverDispatchWhatsAppUrl(
+                                order.courierPhone,
+                                order,
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={t('sendWhatsAppDispatch')}
+                              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#DCFCE7] p-1.5 text-[#166534] hover:bg-[#BBF7D0] dark:bg-[#14532D] dark:text-[#BBF7D0]"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </a>
+                          ) : null}
+                        </div>
+                      ) : isOrderAssignedToPartner(order) ? (
+                        <div>
+                          <p className="font-semibold text-[#0F172A] dark:text-white">
+                            {order.courierName}
+                          </p>
+                          {order.courierPhone ? (
+                            <p className="tabular-nums text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                              {order.courierPhone}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#94A3B8]">—</span>
+                      )}
                     </td>
                     <td className="tabular-nums px-4 py-3.5 font-bold text-[#0F172A] dark:text-white">
                       {formatBhd(order.total)}
@@ -413,7 +656,104 @@ export const OrdersView: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {(hasMoreOrders || searchingOrders || totalOrdersCount > orders.length) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#FAFAFC] px-4 py-3 text-xs dark:border-[#273552] dark:bg-[#1E2A45]">
+            <span className="tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+              {searchingOrders
+                ? 'Searching full order history...'
+                : `Showing ${orders.length} loaded of ${totalOrdersCount} total orders`}
+            </span>
+            {hasMoreOrders ? (
+              <button
+                type="button"
+                disabled={loadingMoreOrders}
+                onClick={() => void loadMoreOrders()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#0A2C4D] disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingMoreOrders ? 'animate-spin' : ''}`}
+                />
+                <span>{loadingMoreOrders ? 'Loading...' : 'Load More Orders'}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
       </div>
+
+      {/* Bulk Mark Delivered Confirmation Modal */}
+      {bulkDeliverModalOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-[#0F172A]/55 backdrop-blur-xs"
+            onClick={() => !bulkDelivering && setBulkDeliverModalOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl dark:border-[#273552] dark:bg-[#151E32]">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3 dark:border-[#273552]">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5 text-[#166534]" />
+                <h2 className="font-display text-base font-extrabold text-[#0F172A] dark:text-white">
+                  {language === 'ar'
+                    ? 'تحديث حالة الطلبات إلى مُسلّم'
+                    : 'Mark Open Orders as Delivered'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close bulk confirm dialog"
+                disabled={bulkDelivering}
+                onClick={() => setBulkDeliverModalOpen(false)}
+                className="cursor-pointer rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#1E2A45]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs text-[#475569] dark:text-[#CBD5E1]">
+              <p>
+                This will update{' '}
+                <strong className="text-[#0F172A] dark:text-white">
+                  {bulkEligibleOrders.length} orders
+                </strong>{' '}
+                directly to <strong>Delivered</strong> (without sending push notifications to old customers):
+              </p>
+              <ul className="space-y-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-semibold dark:border-[#273552] dark:bg-[#1E2A45]">
+                <li>Confirmed (Accepted): {bulkBreakdown.confirmed}</li>
+                <li>Processing: {bulkBreakdown.processing}</li>
+                <li>Other Unassigned Open: {bulkBreakdown.otherUnassigned}</li>
+              </ul>
+              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                Assigned orders currently On the Way, plus Cancelled / Rejected / Delivered orders, will not be modified.
+              </p>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkDelivering}
+                onClick={() => setBulkDeliverModalOpen(false)}
+                className="cursor-pointer rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#475569] dark:border-[#273552] dark:text-[#CBD5E1]"
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={bulkDelivering}
+                onClick={() => void handleConfirmBulkDeliver()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#166534] px-4 py-2 text-xs font-bold text-white hover:bg-[#14532D] disabled:cursor-wait disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>
+                  {bulkDelivering
+                    ? 'Updating...'
+                    : `Confirm & Mark ${bulkEligibleOrders.length} Delivered`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Order Detail Slide-Over Drawer */}
       {selectedOrder ? (
@@ -458,12 +798,14 @@ export const OrdersView: React.FC = () => {
 
               {/* Delivery Details */}
               <div className="space-y-2 rounded-2xl border border-[#E2E8F0] bg-[#FAFAFC] p-4 text-xs dark:border-[#273552] dark:bg-[#1E2A45]">
-                <p className="flex items-center gap-2 font-semibold text-[#0F172A] dark:text-white">
-                  <MapPin className="h-4 w-4 text-[#9E1B2A]" />
-                  <span>
-                    {selectedOrder.city} — {selectedOrder.addressLine}
-                  </span>
-                </p>
+                <div className="flex items-start gap-2 font-semibold text-[#0F172A] dark:text-white">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#9E1B2A]" />
+                  <div className="space-y-0.5 whitespace-pre-line">
+                    {formatOrderBahrainLines(selectedOrder).map((line, i) => (
+                      <p key={`${line}-${i}`}>{line}</p>
+                    ))}
+                  </div>
+                </div>
                 <p className="flex items-center gap-2 text-[#475569] dark:text-[#CBD5E1]">
                   <Phone className="h-4 w-4 text-[#0284C7]" />
                   <span className="tabular-nums">
@@ -489,6 +831,172 @@ export const OrdersView: React.FC = () => {
                 </p>
               </div>
 
+              {/* Delivery Partner Assignment */}
+              <div className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-[#FAFAFC] p-4 text-xs dark:border-[#273552] dark:bg-[#1E2A45]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold tracking-wide text-[#64748B] uppercase dark:text-[#94A3B8]">
+                    {t('deliveryPartnerLabel')}
+                  </span>
+                  {isOrderAssignedToPartner(selectedOrder) ? (
+                    <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10px] font-bold text-[#166534] dark:bg-[#14532D] dark:text-[#BBF7D0]">
+                      {selectedOrder.courierName}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E] dark:bg-[#78350F] dark:text-[#FDE68A]">
+                      {t('unassignedLabel')}
+                    </span>
+                  )}
+                </div>
+
+                {isOrderAssignedToPartner(selectedOrder) ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 dark:border-[#273552] dark:bg-[#151E32]">
+                    <div>
+                      <p className="font-bold text-[#0F172A] dark:text-white">
+                        {selectedOrder.courierName}
+                      </p>
+                      <p className="tabular-nums text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {[
+                          selectedOrder.courierPhone,
+                          selectedOrder.courierVehicle,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </p>
+                    </div>
+                    {selectedOrder.courierPhone ? (
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={`tel:${selectedOrder.courierPhone}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2 py-1 text-[11px] font-semibold text-[#0F172A] hover:bg-[#F8FAFC] dark:border-[#273552] dark:text-white"
+                        >
+                          <Phone className="h-3 w-3 text-[#0284C7]" />
+                          <span>{t('callPartnerAction')}</span>
+                        </a>
+                        <a
+                          href={buildDriverDispatchWhatsAppUrl(
+                            selectedOrder.courierPhone,
+                            selectedOrder,
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#DCFCE7] px-2 py-1 text-[11px] font-bold text-[#166534] hover:bg-[#BBF7D0] dark:bg-[#14532D] dark:text-[#BBF7D0]"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          <span>WhatsApp</span>
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {!isTerminalStatus(selectedOrder.status) ? (
+                  deliveryPartners.length === 0 ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-[#CBD5E1] bg-white px-3 py-2.5 dark:border-[#334155] dark:bg-[#151E32]">
+                      <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {t('noDeliveryPartnersYet')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedOrderId(null);
+                          setSection('delivery_partners');
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#9E1B2A] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#7F1522]"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>{t('addDeliveryPartner')}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <select
+                        value={draftPartnerId}
+                        disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                        aria-label={t('selectDeliveryPartner')}
+                        onChange={(e) => setDraftPartnerId(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] outline-none focus:border-[#9E1B2A] disabled:opacity-60 dark:border-[#273552] dark:bg-[#151E32] dark:text-white"
+                      >
+                        <option value="">{t('selectDeliveryPartner')}</option>
+                        {resolvePartnerOptionsForOrder(selectedOrder).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.phone}
+                            {p.zone ? ` • ${p.zone}` : ''})
+                          </option>
+                        ))}
+                      </select>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-[#475569] dark:text-[#CBD5E1]">
+                        <input
+                          type="checkbox"
+                          checked={notifyCustomerOnAssign}
+                          onChange={(e) =>
+                            setNotifyCustomerOnAssign(e.target.checked)
+                          }
+                          className="h-3.5 w-3.5 accent-[#9E1B2A]"
+                        />
+                        <span>{t('notifyCustomerOnAssign')}</span>
+                      </label>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={
+                            !draftPartnerId ||
+                            Boolean(updatingOrderIds[selectedOrder.id])
+                          }
+                          onClick={() =>
+                            void assignDeliveryPartner({
+                              orderId: selectedOrder.id,
+                              partnerId: draftPartnerId || null,
+                              notifyCustomer: notifyCustomerOnAssign,
+                            })
+                          }
+                          className="flex-1 cursor-pointer rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[11px] font-bold text-[#0F172A] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#334155] dark:bg-[#151E32] dark:text-white"
+                        >
+                          {t('assignPartnerAction')}
+                        </button>
+                        {selectedOrder.status !== 'on_the_way' ? (
+                          <button
+                            type="button"
+                            disabled={
+                              !draftPartnerId ||
+                              Boolean(updatingOrderIds[selectedOrder.id])
+                            }
+                            onClick={() =>
+                              void assignDeliveryPartner({
+                                orderId: selectedOrder.id,
+                                partnerId: draftPartnerId || null,
+                                dispatchNow: true,
+                              })
+                            }
+                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl bg-[#9E1B2A] px-3 py-2 text-[11px] font-bold text-white hover:bg-[#7F1522] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>{t('assignAndDispatchAction')}</span>
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {isOrderAssignedToPartner(selectedOrder) ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(updatingOrderIds[selectedOrder.id])}
+                          onClick={() =>
+                            void assignDeliveryPartner({
+                              orderId: selectedOrder.id,
+                              partnerId: null,
+                            })
+                          }
+                          className="w-full cursor-pointer rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-[11px] font-semibold text-[#991B1B] hover:bg-[#FEE2E2] disabled:opacity-50 dark:border-[#7F1D1D] dark:bg-[#450A0A] dark:text-[#FECACA]"
+                        >
+                          {t('unassignPartnerAction')}
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                ) : null}
+              </div>
+
               {/* Line Items */}
               <div className="space-y-2.5">
                 <h3 className="text-xs font-bold tracking-wide text-[#64748B] uppercase dark:text-[#94A3B8]">
@@ -501,8 +1009,10 @@ export const OrdersView: React.FC = () => {
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <img
-                        src={getImageUrl(item.imageKey)}
+                        src={getImageUrl(item.imageKey, (item as { imageUrl?: string }).imageUrl)}
                         alt={item.productName}
+                        loading="lazy"
+                        decoding="async"
                         className="h-11 w-11 rounded-lg object-cover"
                       />
                       <div className="min-w-0">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -8,7 +8,6 @@ import {
   View,
 } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
 import { AnoshButton } from '../../components/AnoshButton';
 import { AnoshInput } from '../../components/AnoshInput';
@@ -17,40 +16,140 @@ import {
   RevealView,
   triggerLayoutEase,
 } from '../../components/Motion';
+import { SafeScreen } from '../../components/SafeScreen';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { useApp } from '../../context/AppContext';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { AuthStackParamList } from '../../types';
-import { validateEmail } from '../../utils/validation';
+import { validateEmail, validatePassword } from '../../utils/validation';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ForgotPassword'>;
 
 export const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
-  const { requestPasswordReset } = useApp();
+  const {
+    requestPasswordResetOtp,
+    verifyPasswordResetOtp,
+    confirmPasswordResetWithOtp,
+  } = useApp();
   const { refreshControl } = usePullToRefresh();
 
-  const [step, setStep] = useState<'email' | 'verify'>('email');
+  const [step, setStep] = useState<'email' | 'otp' | 'password'>('email');
   const [email, setEmail] = useState(route.params?.initialEmail ?? '');
+  const [maskedEmail, setMaskedEmail] = useState('');
+  const [otp, setOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleRequestCode = async () => {
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const handleRequestOtp = async () => {
+    if (submitting) return;
     const emailErr = validateEmail(email);
     if (emailErr) {
       setError(emailErr);
       return;
     }
-    const res = await requestPasswordReset(email);
-    if (!res.ok) {
-      setError(res.error ?? 'Could not send reset email.');
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await requestPasswordResetOtp(email);
+      if (!res.ok) {
+        setError(res.error ?? 'Could not send OTP email.');
+        return;
+      }
+      setMaskedEmail(res.data?.maskedEmail ?? email.trim());
+      setCooldown(res.data?.resendCooldownSeconds ?? 60);
+      setOtp('');
+      triggerLayoutEase();
+      setStep('otp');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (submitting) return;
+    const digits = otp.replace(/\D/g, '');
+    if (digits.length !== 6) {
+      setError('Enter the 6-digit OTP code sent to your email.');
       return;
     }
+    setSubmitting(true);
     setError(null);
-    triggerLayoutEase();
-    setStep('verify');
+    try {
+      const res = await verifyPasswordResetOtp(email, digits);
+      if (!res.ok || !res.data?.resetToken) {
+        setError(res.error ?? 'Invalid or expired OTP code.');
+        return;
+      }
+      setResetToken(res.data.resetToken);
+      triggerLayoutEase();
+      setStep('password');
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const handleConfirmPassword = async () => {
+    if (submitting) return;
+    const pwErr = validatePassword(newPassword);
+    if (pwErr) {
+      setError(pwErr);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await confirmPasswordResetWithOtp(
+        email,
+        resetToken,
+        newPassword,
+      );
+      if (!res.ok) {
+        setError(res.error ?? 'Could not update password.');
+        return;
+      }
+      navigation.navigate('Login', { prefillEmail: email.trim().toLowerCase() });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const subtitle =
+    step === 'email'
+      ? 'Verify account and send OTP'
+      : step === 'otp'
+        ? 'Enter 6-digit code from your inbox'
+        : 'Choose a new password';
+
+  const title =
+    step === 'email'
+      ? 'Forgot Your Password?'
+      : step === 'otp'
+        ? 'Enter OTP Code'
+        : 'Create New Password';
+
+  const description =
+    step === 'email'
+      ? 'Enter your registered Anosh email. If an account exists, we will send a 6-digit OTP code to verify your identity.'
+      : step === 'otp'
+        ? `We sent a 6-digit verification code to ${maskedEmail || email.trim()}. Check your inbox (and spam folder) — the code expires in 10 minutes.`
+        : 'Your email is verified. Set a new password (at least 6 characters) to sign in to your account.';
 
   return (
     <SafeScreen
@@ -59,12 +158,20 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => 
     >
       <ScreenHeader
         title="Reset Password"
-        subtitle={
-          step === 'email'
-            ? 'Send Firebase password reset link'
-            : 'Check your email inbox'
-        }
-        onBack={() => navigation.goBack()}
+        subtitle={subtitle}
+        onBack={() => {
+          if (step === 'otp') {
+            triggerLayoutEase();
+            setStep('email');
+            setError(null);
+          } else if (step === 'password') {
+            triggerLayoutEase();
+            setStep('otp');
+            setError(null);
+          } else {
+            navigation.goBack();
+          }
+        }}
       />
       <KeyboardAvoidingView
         style={[styles.flex, { backgroundColor: colors.canvas }]}
@@ -95,87 +202,148 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation, route }) => 
                   ]}
                 >
                   <Ionicons
-                    name={step === 'email' ? 'key-outline' : 'shield-checkmark-outline'}
+                    name={
+                      step === 'email'
+                        ? 'mail-outline'
+                        : step === 'otp'
+                          ? 'shield-checkmark-outline'
+                          : 'lock-closed-outline'
+                    }
                     size={26}
                     color={colors.primaryDark}
                   />
                 </View>
               </FloatingBob>
 
-            <Text style={[styles.title, { color: colors.textPrimary }]}>
-              {step === 'email' ? 'Forgot Your Password?' : 'Reset Link Sent'}
-            </Text>
-            <Text style={[styles.desc, { color: colors.textSecondary }]}>
-              {step === 'email'
-                ? 'Enter your registered Anosh email address and we will email a secure password reset link.'
-                : `We sent a password reset email to ${email.trim()}. Follow the link in your inbox, then return to sign in.`}
-            </Text>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>
+                {title}
+              </Text>
+              <Text style={[styles.desc, { color: colors.textSecondary }]}>
+                {description}
+              </Text>
 
-            {error ? (
-              <View
-                style={[
-                  styles.errorBox,
-                  {
-                    backgroundColor: colors.dangerSoft,
-                    borderColor: colors.dangerBorder,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="alert-circle"
-                  size={18}
-                  color={colors.onDangerSoft}
-                />
-                <Text style={[styles.errorText, { color: colors.onDangerSoft }]}>
-                  {error}
-                </Text>
-              </View>
-            ) : null}
+              {error ? (
+                <View
+                  style={[
+                    styles.errorBox,
+                    {
+                      backgroundColor: colors.dangerSoft,
+                      borderColor: colors.dangerBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="alert-circle"
+                    size={18}
+                    color={colors.onDangerSoft}
+                  />
+                  <Text style={[styles.errorText, { color: colors.onDangerSoft }]}>
+                    {error}
+                  </Text>
+                </View>
+              ) : null}
 
-            {step === 'email' ? (
-              <>
-                <AnoshInput
-                  label="Registered Email"
-                  placeholder="name@example.com"
-                  icon="mail-outline"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  value={email}
-                  onChangeText={(v) => {
-                    setEmail(v);
-                    setError(null);
-                  }}
-                />
-                <AnoshButton
-                  label="Send Reset Email"
-                  iconRight="arrow-forward"
-                  onPress={handleRequestCode}
-                />
-              </>
-            ) : (
-              <>
-                <AnoshButton
-                  label="Back to Sign In"
-                  icon="log-in-outline"
-                  onPress={() =>
-                    navigation.navigate('Login', { prefillEmail: email.trim() })
-                  }
-                />
-                <View style={styles.secondarySpacer}>
-                  <AnoshButton
-                    label="Use Different Email"
-                    variant="ghost"
-                    compact
-                    onPress={() => {
-                      triggerLayoutEase();
-                      setStep('email');
+              {step === 'email' ? (
+                <>
+                  <AnoshInput
+                    label="Registered Email"
+                    placeholder="name@example.com"
+                    icon="mail-outline"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    value={email}
+                    onChangeText={(v) => {
+                      setEmail(v);
                       setError(null);
                     }}
                   />
-                </View>
-              </>
-            )}
-          </View>
+                  <AnoshButton
+                    label={submitting ? 'Checking & Sending...' : 'Send OTP Code'}
+                    iconRight="arrow-forward"
+                    disabled={submitting}
+                    onPress={handleRequestOtp}
+                  />
+                </>
+              ) : step === 'otp' ? (
+                <>
+                  <AnoshInput
+                    label="6-Digit OTP Code"
+                    placeholder="123456"
+                    icon="keypad-outline"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    value={otp}
+                    onChangeText={(v) => {
+                      setOtp(v.replace(/\D/g, '').slice(0, 6));
+                      setError(null);
+                    }}
+                  />
+                  <AnoshButton
+                    label={submitting ? 'Verifying...' : 'Verify OTP'}
+                    iconRight="checkmark-circle-outline"
+                    disabled={submitting}
+                    onPress={handleVerifyOtp}
+                  />
+                  <View style={styles.secondarySpacer}>
+                    <AnoshButton
+                      label={
+                        cooldown > 0
+                          ? `Resend OTP in ${cooldown}s`
+                          : 'Resend OTP Code'
+                      }
+                      variant="ghost"
+                      compact
+                      disabled={submitting || cooldown > 0}
+                      onPress={handleRequestOtp}
+                    />
+                  </View>
+                  <View style={styles.secondarySpacer}>
+                    <AnoshButton
+                      label="Use Different Email"
+                      variant="ghost"
+                      compact
+                      onPress={() => {
+                        triggerLayoutEase();
+                        setStep('email');
+                        setOtp('');
+                        setError(null);
+                      }}
+                    />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <AnoshInput
+                    label="New Password"
+                    placeholder="At least 6 characters"
+                    icon="lock-closed-outline"
+                    secureTextEntry
+                    value={newPassword}
+                    onChangeText={(v) => {
+                      setNewPassword(v);
+                      setError(null);
+                    }}
+                  />
+                  <AnoshInput
+                    label="Confirm New Password"
+                    placeholder="Re-enter new password"
+                    icon="lock-closed-outline"
+                    secureTextEntry
+                    value={confirmPassword}
+                    onChangeText={(v) => {
+                      setConfirmPassword(v);
+                      setError(null);
+                    }}
+                  />
+                  <AnoshButton
+                    label={submitting ? 'Updating Password...' : 'Save New Password'}
+                    icon="checkmark-done-outline"
+                    disabled={submitting}
+                    onPress={handleConfirmPassword}
+                  />
+                </>
+              )}
+            </View>
           </RevealView>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -216,19 +384,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 20,
     marginBottom: 16,
-  },
-  codeNotice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: RADII.md,
-    marginBottom: 14,
-  },
-  codeNoticeText: {
-    fontFamily: FONTS.bodySemi,
-    flex: 1,
-    fontSize: 13.5,
   },
   errorBox: {
     flexDirection: 'row',

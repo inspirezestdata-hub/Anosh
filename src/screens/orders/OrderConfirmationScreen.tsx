@@ -19,6 +19,7 @@ import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
 import {
   canCustomerCancelOrder,
+  formatBahrainAddressLines,
   isCancellationInReview,
 } from '../../utils/orderLogic';
 
@@ -29,7 +30,7 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
   route,
 }) => {
   const { colors } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { orders, cancelOrder } = useApp();
   const { refreshControl } = usePullToRefresh();
   const [cancelModalOpen, setCancelModalOpen] = React.useState(false);
@@ -218,7 +219,7 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
               />
               {(order.firstOrderDiscount ?? 0) > 0 ? (
                 <Text style={[styles.metaLabel, { color: colors.success, marginTop: 2 }]}>
-                  {t('cart.firstOrderDiscount')}: -{order.firstOrderDiscount?.toFixed(2)} BD
+                  {t('cart.firstOrderDiscount')}: -{order.firstOrderDiscount?.toFixed(3)} BD
                 </Text>
               ) : null}
             </View>
@@ -244,8 +245,7 @@ export const OrderConfirmationScreen: React.FC<Props> = ({
                 Delivery Address ({order.address.label})
               </Text>
               <Text style={[styles.metaVal, { color: colors.textPrimary }]}>
-                {order.address.street}, {order.address.city}{' '}
-                {order.address.postalCode}
+                {formatBahrainAddressLines(order.address, language).join('\n')}
               </Text>
             </View>
           </View>

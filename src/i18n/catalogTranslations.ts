@@ -9,6 +9,7 @@ export const CATEGORY_LABELS_AR: Record<ProductCategory, string> = {
   juices: 'عصائر',
   cakes_bakes: 'كيك ومخبوزات',
   tissue: 'مناديل',
+  baby_care: 'العناية بالطفل',
   offers: 'عروض أنوش',
 };
 
@@ -31,6 +32,8 @@ export const SUBCATEGORY_LABELS_AR: Record<string, string> = {
   cookies_rusks: 'كرواسان وبسكويت',
   facial_tissue: 'مناديل وجه',
   kitchen_rolls: 'رولات مطبخ وحمام',
+  baby_diapers: 'حفاضات أطفال',
+  baby_pants: 'كلوت للأطفال',
   bundle_deals: 'باقات التوفير',
   flash_offers: 'عروض سريعة',
 };
@@ -311,6 +314,54 @@ export const BANNER_AR_MAP: Record<string, LocalizedBannerCopy> = {
     subtitle: 'وفر حتى ٢٥٪ مع الباقات المجمعة الجديدة للمياه والمشروبات والمخبوزات.',
     badge: 'عرض جديد',
     ctaLabel: 'عرض الباقات',
+  },
+  'offer-aquaclear-bulk': {
+    title: 'أكوا كلير: اشتر ٢٠ واحصل على ٤ مجاناً',
+    subtitle: 'وفر على حزم ٢٠٠ مل و٣٣٠ مل مع توصيل خلال ١٢ ساعة.',
+    badge: 'اشتر ٢٠ + ٤ مجاناً',
+    ctaLabel: 'تسوق العرض',
+  },
+  'offer-free-delivery-bd7': {
+    title: 'توصيل مجاني للطلبات فوق ٧.٠٠٠ د.ب',
+    subtitle: 'توصيل داخل البحرين خلال ١٢ ساعة لجميع الأقسام والدفع عند الاستلام.',
+    badge: 'توصيل مجاني',
+    ctaLabel: 'تصفح الكل',
+  },
+  'offer-water-carton-deals': {
+    title: 'باقات ١٠ كراتين توفيرية',
+    subtitle: 'عروض الجملة من أكوافينا وعذاري والعين وأكوا كلير ابتداءً من ١٢.٠٠٠ د.ب.',
+    badge: 'عرض جملة',
+    ctaLabel: 'تسوق المياه',
+  },
+  'offer-tissue-bulk': {
+    title: 'توفير على عبوات المناديل',
+    subtitle: 'تميم وديلوكس وبسمة — مفرد أو عرض ١٠ عبوات ابتداءً من ١٠.٩٠٠ د.ب.',
+    badge: 'وفر أكثر',
+    ctaLabel: 'تسوق المناديل',
+  },
+  'launch-baby-care': {
+    title: 'سناجي للعناية بالطفل والحفاضات',
+    subtitle: 'قسم جديد! حفاضات وكلوت من حديثي الولادة حتى XL ابتداءً من ١.٤٩٠ د.ب.',
+    badge: 'إطلاق جديد',
+    ctaLabel: 'تسوق القسم',
+  },
+  'launch-celebration-cakes': {
+    title: 'كيك المناسبات والتشكيلات الطازجة',
+    subtitle: '٢٥ نوع كيك متوفر الآن — لوتس، فواكه، يونيكورن وبلاك فورست ابتداءً من ٧.٠٠٠ د.ب.',
+    badge: 'وصل حديثاً',
+    ctaLabel: 'تسوق الكيك',
+  },
+  'launch-soft-drinks': {
+    title: 'كراتين بيبسي وكوكاكولا الباردة',
+    subtitle: '٣٠ صنف من بيبسي وسفن أب وميرندا وكوكاكولا وسبرايت وفانتا بتوصيل سريع.',
+    badge: 'متوفر الآن',
+    ctaLabel: 'تسوق المشروبات',
+  },
+  'launch-sparkling-refresh': {
+    title: 'بيرين الفوارة ومشروبات فريز',
+    subtitle: 'مياه فوارة بعبوات زجاجية ومشروبات فريز المنعشة ابتداءً من ٠.٤٥٠ د.ب.',
+    badge: 'جديدنا',
+    ctaLabel: 'تسوق الفوارة',
   },
 };
 

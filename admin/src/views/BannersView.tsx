@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -22,10 +23,132 @@ const BANNER_IMAGES = [
   'product-tissue',
 ];
 
+const RECOMMENDED_STORE_BANNERS: AdminBanner[] = [
+  // Curated Offers
+  {
+    id: 'offer-aquaclear-bulk',
+    group: 'curated_offer',
+    title: 'Aqua Clear Buy 20 Get 4 Free',
+    subtitle: 'Stock up on 200ml & 330ml bundles — wholesale savings delivered within 12 hours.',
+    badge: 'BUY 20 GET 4',
+    ctaLabel: 'Shop Deal',
+    targetCategory: 'water',
+    targetProductId: 'leg-prod-1',
+    tone: 'red',
+    imageKey: 'banner-water-deal',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/Y1z7lbsOF6a99kfhmdc4x3xCyYrQOfFXUri8P2Pm.webp',
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: 'offer-free-delivery-bd7',
+    group: 'curated_offer',
+    title: 'Free Delivery Over BD 7.000',
+    subtitle: 'Across Bahrain within 12 hours on water, drinks, cakes, tissues & baby care. Cash on Delivery.',
+    badge: 'FREE DELIVERY',
+    ctaLabel: 'Explore All',
+    targetCategory: 'all',
+    tone: 'blue',
+    imageKey: 'banner-water-deal',
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: 'offer-water-carton-deals',
+    group: 'curated_offer',
+    title: '10-Carton Value Packs',
+    subtitle: 'Save on bulk cartons from Aquafina, Adhari, Al Ain & Aqua Clear starting from BD 12.000.',
+    badge: 'WHOLESALE',
+    ctaLabel: 'Shop Water',
+    targetCategory: 'water',
+    targetProductId: 'leg-prod-152',
+    tone: 'red',
+    imageKey: 'banner-water-deal',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/k4a8XCg4MWUrTNzReZTvEph2fiZHrO4x8tNLLIMG.webp',
+    active: true,
+    sortOrder: 3,
+  },
+  {
+    id: 'offer-tissue-bulk',
+    group: 'curated_offer',
+    title: 'Tissue Multi-Pack Savings',
+    subtitle: 'Thameen, Deluxe & Basma rolls — single packs or 10-pack wholesale deals from BD 10.900.',
+    badge: 'SAVE BIG',
+    ctaLabel: 'Shop Tissue',
+    targetCategory: 'tissue',
+    targetProductId: 'leg-prod-97',
+    tone: 'blue',
+    imageKey: 'product-tissue',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/jZ1uEgcUmqFS2W8cuFlke5YmnAgwq7ZN9fL3Kxo4.webp',
+    active: true,
+    sortOrder: 4,
+  },
+  // What's New / New Launch
+  {
+    id: 'launch-baby-care',
+    group: 'whats_new',
+    title: 'Snuggy Baby Care & Diapers',
+    subtitle: 'New aisle live! Newborn to XL diapers & baby pants starting from BD 1.490.',
+    badge: 'NEW LAUNCH',
+    ctaLabel: 'Shop Baby Care',
+    targetCategory: 'baby_care',
+    targetProductId: 'leg-prod-256',
+    tone: 'blue',
+    imageKey: 'product-tissue',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/duDNKSLg5oKUUv9PyhT7tdGxcklidy4HfmqNyDXt.webp',
+    active: true,
+    sortOrder: 5,
+  },
+  {
+    id: 'launch-celebration-cakes',
+    group: 'whats_new',
+    title: 'Celebration & Theme Cakes',
+    subtitle: '25 fresh cakes now available — Lotus Biscuit, Fruits, Unicorn & Black Forest from BD 7.000.',
+    badge: 'JUST LAUNCHED',
+    ctaLabel: 'Shop Cakes',
+    targetCategory: 'cakes_bakes',
+    targetProductId: 'leg-prod-270',
+    tone: 'red',
+    imageKey: 'product-cakes-bakes',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/ghLdCKR8OmuJT4k3ULzaXi832nUXfsw2UdTPbrg0.webp',
+    active: true,
+    sortOrder: 6,
+  },
+  {
+    id: 'launch-soft-drinks',
+    group: 'whats_new',
+    title: 'Pepsi & Coca-Cola Cases',
+    subtitle: '30 chilled softdrink packs — Pepsi, 7Up, Mirinda, Coca-Cola, Sprite & Fanta delivered fast.',
+    badge: 'NOW LIVE',
+    ctaLabel: 'Shop Drinks',
+    targetCategory: 'soft_drinks',
+    tone: 'red',
+    imageKey: 'banner-soda-fizz',
+    active: true,
+    sortOrder: 7,
+  },
+  {
+    id: 'launch-sparkling-refresh',
+    group: 'whats_new',
+    title: 'Berain Sparkling & Freez',
+    subtitle: 'Crisp sparkling water glass bottles & sparkling fruit drinks starting at BD 0.450.',
+    badge: 'NEW ARRIVAL',
+    ctaLabel: 'Shop Sparkling',
+    targetCategory: 'sparkling_water',
+    targetProductId: 'leg-prod-160',
+    tone: 'blue',
+    imageKey: 'product-water-sparkling',
+    imageUrl: 'https://anosh-trading-bh.web.app/catalog/products/iyQD3lQJxHRW4Y9myW9BuKx3XaS2ou9gCMaTZ8TR.webp',
+    active: true,
+    sortOrder: 8,
+  },
+];
+
 export const BannersView: React.FC = () => {
   const {
     categories,
     banners,
+    language,
     t,
     globalQuery,
     upsertBanner,
@@ -36,9 +159,27 @@ export const BannersView: React.FC = () => {
 
   const [editing, setEditing] = useState<AdminBanner | null>(null);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [seedingRecommended, setSeedingRecommended] = useState(false);
   const [groupFilter, setGroupFilter] = useState<
     'all' | 'curated_offer' | 'whats_new'
   >('all');
+
+  const existingIds = new Set(banners.map((b) => b.id));
+  const missingRecommended = RECOMMENDED_STORE_BANNERS.filter(
+    (b) => !existingIds.has(b.id),
+  );
+
+  const handleLoadRecommended = () => {
+    if (missingRecommended.length === 0 || seedingRecommended) return;
+    setSeedingRecommended(true);
+    try {
+      for (const banner of missingRecommended) {
+        upsertBanner(banner);
+      }
+    } finally {
+      setSeedingRecommended(false);
+    }
+  };
 
   const q = globalQuery.trim().toLowerCase();
   const filtered = banners.filter((b) => {
@@ -66,27 +207,45 @@ export const BannersView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            setEditing({
-              id: `banner-${Date.now()}`,
-              group: 'whats_new',
-              title: '',
-              subtitle: '',
-              badge: 'NEW LAUNCH',
-              ctaLabel: 'Explore',
-              targetCategory: 'all',
-              tone: 'red',
-              imageKey: 'product-anosh-offer',
-              active: true,
-            })
-          }
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{t('addBanner')}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {missingRecommended.length > 0 ? (
+            <button
+              type="button"
+              disabled={seedingRecommended}
+              onClick={handleLoadRecommended}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A2C4D] disabled:opacity-60"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>
+                {language === 'ar'
+                  ? `إضافة بنرات العروض والجديد (${missingRecommended.length})`
+                  : `Add Offer & Launch Banners (${missingRecommended.length})`}
+              </span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() =>
+              setEditing({
+                id: `banner-${Date.now()}`,
+                group: 'whats_new',
+                title: '',
+                subtitle: '',
+                badge: 'NEW LAUNCH',
+                ctaLabel: 'Explore',
+                targetCategory: 'all',
+                tone: 'red',
+                imageKey: 'product-anosh-offer',
+                active: true,
+              })
+            }
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t('addBanner')}</span>
+          </button>
+        </div>
       </div>
 
       {/* Group Tabs */}
@@ -114,6 +273,33 @@ export const BannersView: React.FC = () => {
       </div>
 
       {/* Visual Banner Cards matching #9E1B2A and #0E3B66 mobile palette */}
+      {filtered.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-white px-6 py-12 text-center dark:border-[#273552] dark:bg-[#151E32]">
+          <Sparkles className="h-8 w-8 text-[#0284C7]" />
+          <h2 className="font-display mt-3 text-base font-extrabold text-[#0F172A] dark:text-white">
+            {language === 'ar' ? 'لا توجد بنرات حالياً' : 'No Banners Active Yet'}
+          </h2>
+          <p className="mt-1 max-w-md text-xs text-[#64748B] dark:text-[#94A3B8]">
+            {language === 'ar'
+              ? 'أضف ٤ بنرات للعروض و٤ بنرات للإطلاقات الجديدة مرتبطة بأقسام المتجر ومنتجاته الفعلية.'
+              : 'Publish 4 Curated Offer banners and 4 New Launch banners linked directly to your live categories and products.'}
+          </p>
+          {missingRecommended.length > 0 ? (
+            <button
+              type="button"
+              onClick={handleLoadRecommended}
+              className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0E3B66] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0A2C4D]"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>
+                {language === 'ar'
+                  ? `إضافة ${missingRecommended.length} بنر الآن`
+                  : `Publish ${missingRecommended.length} Offer & Launch Banners`}
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {filtered.map((banner) => {
           const isRed = banner.tone === 'red';
@@ -158,6 +344,8 @@ export const BannersView: React.FC = () => {
                 <img
                   src={getImageUrl(banner.imageKey, banner.imageUrl)}
                   alt={banner.title}
+                  loading="lazy"
+                  decoding="async"
                   className="h-20 w-20 shrink-0 rounded-xl border border-white/25 object-cover shadow-md sm:h-24 sm:w-24"
                 />
               </div>

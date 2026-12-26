@@ -47,7 +47,11 @@ import {
   RootStackParamList,
 } from '../../types';
 import { IMAGE_REGISTRY, resolveMediaSource } from '../../utils/imageRegistry';
-import { getOrderStatusLabel, isActiveOrderStatus } from '../../utils/orderLogic';
+import {
+  getAddressAreaLabel,
+  getOrderStatusLabel,
+  isActiveOrderStatus,
+} from '../../utils/orderLogic';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'HomeTab'>,
@@ -478,6 +482,19 @@ const HomeLaunchCarousel: React.FC<{
   );
 });
 
+const CHIP_ICON_BY_ID: Record<string, keyof typeof Ionicons.glyphMap> = {
+  all: 'apps-outline',
+  water: 'water-outline',
+  sparkling_water: 'sparkles-outline',
+  still_water: 'flask-outline',
+  soft_drinks: 'wine-outline',
+  juices: 'nutrition-outline',
+  cakes_bakes: 'cafe-outline',
+  tissue: 'layers-outline',
+  baby_care: 'happy-outline',
+  offers: 'pricetag-outline',
+};
+
 const QUICK_CHIPS: {
   id: string;
   labelKey: TranslationKey;
@@ -491,12 +508,13 @@ const QUICK_CHIPS: {
   { id: 'juices', labelKey: 'home.chipJuices', icon: 'nutrition-outline' },
   { id: 'cakes_bakes', labelKey: 'home.chipCakes', icon: 'cafe-outline' },
   { id: 'tissue', labelKey: 'home.chipTissue', icon: 'layers-outline' },
+  { id: 'baby_care', labelKey: 'home.chipBabyCare', icon: 'happy-outline' },
   { id: 'offers', labelKey: 'home.chipOffers', icon: 'pricetag-outline' },
 ];
 
 export const HomeScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark } = useTheme();
-  const { t, isRTL, getOrderStatusText } = useLanguage();
+  const { t, language, isRTL, getCategoryLabel, getOrderStatusText } = useLanguage();
   const { requireAuth } = useAuthPrompt();
   const insets = useSafeAreaInsets();
   const {
@@ -525,6 +543,46 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
     () => orders.find((o) => isActiveOrderStatus(o.status)) ?? null,
     [orders],
   );
+
+  const quickChips = useMemo(() => {
+    const allChip = {
+      id: 'all',
+      label: t('home.chipAll'),
+      icon: 'apps-outline' as keyof typeof Ionicons.glyphMap,
+    };
+    const activeCats = [...categories]
+      .filter((c) => c.active !== false)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+
+    if (activeCats.length === 0) {
+      return QUICK_CHIPS.map((c) => ({
+        id: c.id,
+        label: t(c.labelKey),
+        icon: c.icon,
+      }));
+    }
+
+    return [
+      allChip,
+      ...activeCats.map((c) => ({
+        id: c.id,
+        label:
+          language === 'ar'
+            ? c.nameAr || getCategoryLabel(c.id, c.nameEn)
+            : c.nameEn || getCategoryLabel(c.id, c.nameEn),
+        icon: CHIP_ICON_BY_ID[c.id] ?? 'pricetag-outline',
+      })),
+    ];
+  }, [categories, getCategoryLabel, language, t]);
+
+  useEffect(() => {
+    if (
+      activeChip !== 'all' &&
+      !quickChips.some((chip) => chip.id === activeChip)
+    ) {
+      setActiveChip('all');
+    }
+  }, [activeChip, quickChips]);
 
   const featuredProducts = useMemo(() => {
     if (activeChip === 'all') {
@@ -758,7 +816,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
                     numberOfLines={1}
                   >
                     {defaultAddress
-                      ? `${defaultAddress.customLabel || defaultAddress.label} • ${defaultAddress.city}`
+                      ? `${defaultAddress.customLabel || defaultAddress.label} • ${getAddressAreaLabel(defaultAddress)}`
                       : t('home.setLocation')}
                   </Text>
                   <Ionicons
@@ -926,7 +984,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipsScroll}
           >
-            {QUICK_CHIPS.map((chip) => {
+            {quickChips.map((chip) => {
               const active = activeChip === chip.id;
               return (
                 <Pressable
@@ -954,7 +1012,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
                       { color: active ? '#FFFFFF' : colors.textPrimary },
                     ]}
                   >
-                    {t(chip.labelKey)}
+                    {chip.label}
                   </Text>
                 </Pressable>
               );

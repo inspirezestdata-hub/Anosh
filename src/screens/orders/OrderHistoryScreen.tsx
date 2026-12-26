@@ -28,6 +28,7 @@ import { MainTabParamList, OrderStatus, RootStackParamList } from '../../types';
 import {
   canCustomerCancelOrder,
   getOrderStatusLabel,
+  hasAssignedDeliveryPartner,
   isActiveOrderStatus,
   isCancellationInReview,
   ORDER_STEPS,
@@ -605,8 +606,11 @@ export const OrderHistoryScreen: React.FC<Props> = ({ navigation }) => {
                           styles.courierMeta,
                           { color: colors.textSecondary },
                         ]}
+                        numberOfLines={1}
                       >
-                        {order.estimatedDelivery} • Cash or BenefitPay
+                        {hasAssignedDeliveryPartner(order)
+                          ? `${t('tracking.courier')}: ${order.courierName}${order.courierVehicle ? ` • ${order.courierVehicle}` : ''}`
+                          : `${order.estimatedDelivery} • Cash or BenefitPay`}
                       </Text>
                     </View>
                   </View>

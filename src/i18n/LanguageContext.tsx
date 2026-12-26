@@ -9,6 +9,7 @@ import React, {
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OrderStatus, Product, ProductCategory, PromoBanner } from '../types';
+import { resolveLocalizedProductCopy } from '../utils/orderLogic';
 import { AR_STRINGS, AppLanguage, EN_STRINGS, TranslationKey } from './translations';
 import {
   BANNER_AR_MAP,
@@ -125,31 +126,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const getProductCopy = useCallback(
-    (product: Product) => {
-      if (language !== 'ar') {
-        return {
-          name: product.name,
-          tagline: product.tagline,
-          description: product.description,
-          badgeText: product.badgeText,
-        };
-      }
-      const tr = PRODUCT_AR_MAP[product.id];
-      if (!tr) {
-        return {
-          name: product.name,
-          tagline: product.tagline,
-          description: product.description,
-          badgeText: product.badgeText,
-        };
-      }
-      return {
-        name: tr.name,
-        tagline: tr.tagline,
-        description: tr.description,
-        badgeText: tr.badgeText ?? product.badgeText,
-      };
-    },
+    (product: Product) =>
+      resolveLocalizedProductCopy(language, product, PRODUCT_AR_MAP[product.id]),
     [language],
   );
 

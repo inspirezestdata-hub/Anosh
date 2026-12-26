@@ -1,5 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Edit3, ImagePlus, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Edit3,
+  ImagePlus,
+  Languages,
+  Loader2,
+  Minus,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { BrandModal, BrandModalInitial } from '../components/BrandModal';
 import { StockStatusBadge } from '../components/StatusBadge';
 import { useAdmin } from '../context/AdminContext';
@@ -33,9 +44,29 @@ const IMAGE_KEY_OPTIONS = [
   'product-anosh-offer',
 ];
 
+interface BulkVariationDraft {
+  id: string;
+  brand: string;
+  volume: string;
+  sizeLabel: string;
+  price: string;
+  originalPrice: string;
+  stock: string;
+  sku: string;
+}
+
+const BULK_LABEL_PRESETS = [
+  'Buy 10 Cartons',
+  'Buy 20 Bundles',
+  'Buy 20 Bundle Get 4 Free',
+  'Buy 10 Packs',
+] as const;
+
 interface ProductFormDraft {
   id: string;
   name: string;
+  nameAr: string;
+  nameArAuto: boolean;
   tagline: string;
   category: ProductCategory;
   subCategory: string;
@@ -43,6 +74,9 @@ interface ProductFormDraft {
   imageKey: string;
   imageUrl?: string;
   badgeText: string;
+  rating: number;
+  isFeatured?: boolean;
+  isBestSeller?: boolean;
   brand: string;
   volume: string;
   sizeLabel: string;
@@ -51,6 +85,27 @@ interface ProductFormDraft {
   stock: string;
   sku: string;
   existingVariations: ProductVariation[];
+  extraVariations: BulkVariationDraft[];
+}
+
+function createBulkVariationDraft(base: {
+  brand: string;
+  volume: string;
+  sku: string;
+  stock: string;
+  index: number;
+}): BulkVariationDraft {
+  const cleanSku = base.sku.trim() || `AN-${Math.floor(1000 + Math.random() * 9000)}`;
+  return {
+    id: `var-bulk-${Date.now()}-${base.index}`,
+    brand: base.brand.trim() || 'Anosh',
+    volume: base.volume.trim() || '1L',
+    sizeLabel: 'Buy 10 Cartons',
+    price: '',
+    originalPrice: '',
+    stock: base.stock.trim() || '100',
+    sku: `${cleanSku}-BLK${base.index}`,
+  };
 }
 
 function buildCategoryBrandOptions(
@@ -112,6 +167,8 @@ function draftFromProduct(
     return {
       id: `prod-${Date.now()}`,
       name: '',
+      nameAr: '',
+      nameArAuto: true,
       tagline: '',
       category: preferredCategory,
       subCategory: defaults.subCategory,
@@ -119,21 +176,28 @@ function draftFromProduct(
       imageKey: defaults.defaultImageKey,
       imageUrl: undefined,
       badgeText: 'NEW',
+      rating: 4.8,
+      isFeatured: true,
+      isBestSeller: false,
       brand: defaults.defaultBrand,
       volume: preferredCategory === 'soft_drinks' ? '330ml' : '1L',
       sizeLabel:
         preferredCategory === 'soft_drinks' ? 'Can 6-Pack' : 'Pack of 6',
-      price: '12.00',
+      price: '12.000',
       originalPrice: '',
       stock: '24',
       sku: `AN-${Math.floor(1000 + Math.random() * 9000)}`,
       existingVariations: [],
+      extraVariations: [],
     };
   }
   const first = product.variations[0];
+  const existingNameAr = product.nameAr ?? '';
   return {
     id: product.id,
     name: product.name,
+    nameAr: existingNameAr,
+    nameArAuto: existingNameAr.trim() ? Boolean(product.nameArAuto) : true,
     tagline: product.tagline,
     category: product.category,
     subCategory: product.subCategory,
@@ -141,6 +205,9 @@ function draftFromProduct(
     imageKey: product.imageKey,
     imageUrl: product.imageUrl,
     badgeText: product.badgeText ?? '',
+    rating: product.rating ?? 4.8,
+    isFeatured: product.isFeatured,
+    isBestSeller: product.isBestSeller,
     brand: first?.brand ?? 'Anosh',
     volume: first?.volume ?? '1L',
     sizeLabel: first?.sizeLabel ?? 'Standard Pack',
@@ -149,6 +216,16 @@ function draftFromProduct(
     stock: String(first?.stock ?? 10),
     sku: first?.sku ?? 'AN-SKU-1',
     existingVariations: product.variations,
+    extraVariations: product.variations.slice(1).map((v) => ({
+      id: v.id,
+      brand: v.brand,
+      volume: v.volume,
+      sizeLabel: v.sizeLabel,
+      price: String(v.price),
+      originalPrice: v.originalPrice ? String(v.originalPrice) : '',
+      stock: String(v.stock),
+      sku: v.sku,
+    })),
   };
 }
 
@@ -167,6 +244,8 @@ export const ProductsView: React.FC = () => {
     restockVariation,
     upsertProduct,
     deleteProduct,
+    translateProductName,
+    bulkTranslateMissingProducts,
     uploadImageAsset,
   } = useAdmin();
 
@@ -184,8 +263,87 @@ export const ProductsView: React.FC = () => {
   const [imageManuallyPicked, setImageManuallyPicked] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [translatingAr, setTranslatingAr] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [bulkTranslating, setBulkTranslating] = useState(false);
+  const translationSeqRef = useRef(0);
   const [brandModalDraft, setBrandModalDraft] =
     useState<BrandModalInitial | null>(null);
+
+  const missingArabicCount = useMemo(
+    () => products.filter((p) => !p.nameAr?.trim()).length,
+    [products],
+  );
+
+  const runLiveTranslation = useCallback(
+    async (draftId: string, sourceText: string, category: ProductCategory) => {
+      const clean = sourceText.trim();
+      const seq = ++translationSeqRef.current;
+      if (!clean) {
+        setTranslatingAr(false);
+        setEditingDraft((prev) =>
+          prev && prev.id === draftId && prev.nameArAuto
+            ? { ...prev, nameAr: '' }
+            : prev,
+        );
+        return;
+      }
+
+      setTranslatingAr(true);
+      try {
+        const res = await translateProductName(clean, category);
+        if (translationSeqRef.current !== seq) return;
+        if (res?.textAr) {
+          setEditingDraft((prev) =>
+            prev && prev.id === draftId && prev.nameArAuto
+              ? { ...prev, nameAr: res.textAr }
+              : prev,
+          );
+        }
+      } finally {
+        if (translationSeqRef.current === seq) {
+          setTranslatingAr(false);
+        }
+      }
+    },
+    [translateProductName],
+  );
+
+  useEffect(() => {
+    if (!editingDraft) {
+      translationSeqRef.current += 1;
+      setTranslatingAr(false);
+      return;
+    }
+    if (!editingDraft.nameArAuto) return;
+
+    const draftId = editingDraft.id;
+    const cleanName = editingDraft.name.trim();
+    const category = editingDraft.category;
+
+    if (!cleanName) {
+      if (editingDraft.nameAr) {
+        setEditingDraft((prev) =>
+          prev && prev.id === draftId && prev.nameArAuto
+            ? { ...prev, nameAr: '' }
+            : prev,
+        );
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runLiveTranslation(draftId, cleanName, category);
+    }, 480);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    editingDraft?.id,
+    editingDraft?.name,
+    editingDraft?.category,
+    editingDraft?.nameArAuto,
+    runLiveTranslation,
+  ]);
 
   useEffect(() => {
     setBrandFilter('all');
@@ -241,7 +399,7 @@ export const ProductsView: React.FC = () => {
         return false;
       }
       if (!q) return true;
-      return `${p.name} ${p.tagline} ${p.variations
+      return `${p.name} ${p.nameAr ?? ''} ${p.tagline} ${p.variations
         .map((v) => `${v.sku} ${v.brand} ${v.sizeLabel}`)
         .join(' ')}`
         .toLowerCase()
@@ -249,53 +407,96 @@ export const ProductsView: React.FC = () => {
     });
   }, [brandFilter, globalQuery, products, selectedCat, stockFilter]);
 
-  const handleSaveDraft = (e: React.FormEvent) => {
+  const handleSaveDraft = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingDraft || !editingDraft.name.trim()) return;
+    if (!editingDraft || !editingDraft.name.trim() || savingProduct) return;
 
-    const priceNum = Math.max(0.5, Number(editingDraft.price) || 1);
-    const origNum = editingDraft.originalPrice
-      ? Number(editingDraft.originalPrice)
-      : undefined;
-    const stockNum = Math.max(0, Math.round(Number(editingDraft.stock) || 0));
+    setSavingProduct(true);
+    try {
+      const cleanName = editingDraft.name.trim();
+      const hadManualNameAr = Boolean(editingDraft.nameAr.trim());
+      let finalNameAr = editingDraft.nameAr.trim();
 
-    const firstVar: ProductVariation = {
-      id: editingDraft.existingVariations[0]?.id ?? `var-${Date.now()}`,
-      brand:
+      if (!finalNameAr) {
+        const res = await translateProductName(cleanName, editingDraft.category);
+        if (res?.textAr) {
+          finalNameAr = res.textAr.trim();
+        }
+      }
+
+      const priceNum = Math.max(
+        0.001,
+        Number((Number(editingDraft.price) || 1).toFixed(3)),
+      );
+      const origNum = editingDraft.originalPrice
+        ? Number((Number(editingDraft.originalPrice) || 0).toFixed(3))
+        : undefined;
+      const stockNum = Math.max(0, Math.round(Number(editingDraft.stock) || 0));
+
+      const defaultBrand =
         editingDraft.brand.trim() ||
         (CATEGORY_PRODUCT_DEFAULTS[editingDraft.category]?.defaultBrand ??
-          'Anosh'),
-      volume: editingDraft.volume.trim() || '1L',
-      sizeLabel: editingDraft.sizeLabel.trim() || 'Standard Pack',
-      price: priceNum,
-      originalPrice: origNum && origNum > priceNum ? origNum : undefined,
-      stock: stockNum,
-      sku: editingDraft.sku.trim() || `AN-${Date.now()}`,
-    };
+          'Anosh');
 
-    const nextProduct: Product = {
-      id: editingDraft.id,
-      name: editingDraft.name.trim(),
-      tagline:
-        editingDraft.tagline.trim() || 'Fresh daily delivery within 12 hours',
-      category: editingDraft.category,
-      subCategory: editingDraft.subCategory || 'default',
-      description:
-        editingDraft.description.trim() ||
-        'Prepared and quality-checked for 12-hour doorstep delivery.',
-      imageKey: editingDraft.imageKey,
-      imageUrl: editingDraft.imageUrl?.trim() || undefined,
-      rating: 4.8,
-      isFeatured: true,
-      badgeText: editingDraft.badgeText.trim() || undefined,
-      variations:
-        editingDraft.existingVariations.length > 1
-          ? [firstVar, ...editingDraft.existingVariations.slice(1)]
-          : [firstVar],
-    };
+      const firstVar: ProductVariation = {
+        id: editingDraft.existingVariations[0]?.id ?? `var-${Date.now()}`,
+        brand: defaultBrand,
+        volume: editingDraft.volume.trim() || '1L',
+        sizeLabel: editingDraft.sizeLabel.trim() || 'Standard Pack',
+        price: priceNum,
+        originalPrice: origNum && origNum > priceNum ? origNum : undefined,
+        stock: stockNum,
+        sku: editingDraft.sku.trim() || `AN-${Date.now()}`,
+      };
 
-    upsertProduct(nextProduct);
-    setEditingDraft(null);
+      const savedExtras: ProductVariation[] = editingDraft.extraVariations
+        .filter((bv) => bv.sizeLabel.trim() || bv.price.trim())
+        .map((bv, idx) => {
+          const bPrice = Math.max(
+            0.001,
+            Number((Number(bv.price) || priceNum).toFixed(3)),
+          );
+          const bOrig = bv.originalPrice
+            ? Number((Number(bv.originalPrice) || 0).toFixed(3))
+            : undefined;
+          return {
+            id: bv.id || `var-bulk-${Date.now()}-${idx + 2}`,
+            brand: bv.brand.trim() || defaultBrand,
+            volume: bv.volume.trim() || firstVar.volume,
+            sizeLabel: bv.sizeLabel.trim() || `Bulk Option ${idx + 2}`,
+            price: bPrice,
+            originalPrice: bOrig && bOrig > bPrice ? bOrig : undefined,
+            stock: Math.max(0, Math.round(Number(bv.stock) || 0)),
+            sku: bv.sku.trim() || `${firstVar.sku}-BLK${idx + 1}`,
+          };
+        });
+
+      const nextProduct: Product = {
+        id: editingDraft.id,
+        name: cleanName,
+        nameAr: finalNameAr || undefined,
+        nameArAuto: hadManualNameAr ? editingDraft.nameArAuto : true,
+        tagline:
+          editingDraft.tagline.trim() || 'Fresh daily delivery within 12 hours',
+        category: editingDraft.category,
+        subCategory: editingDraft.subCategory || 'default',
+        description:
+          editingDraft.description.trim() ||
+          'Prepared and quality-checked for 12-hour doorstep delivery.',
+        imageKey: editingDraft.imageKey,
+        imageUrl: editingDraft.imageUrl?.trim() || undefined,
+        rating: editingDraft.rating ?? 4.8,
+        isFeatured: editingDraft.isFeatured ?? true,
+        isBestSeller: editingDraft.isBestSeller,
+        badgeText: editingDraft.badgeText.trim() || undefined,
+        variations: [firstVar, ...savedExtras],
+      };
+
+      upsertProduct(nextProduct);
+      setEditingDraft(null);
+    } finally {
+      setSavingProduct(false);
+    }
   };
 
   return (
@@ -306,29 +507,58 @@ export const ProductsView: React.FC = () => {
             {t('navProducts')}
           </h1>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Manage all 8 categories, SKU variations, BD pricing &amp; live inventory
+            Manage all store categories, SKU variations, BD pricing &amp; live inventory
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsNewMode(true);
-            setCustomBrandMode(false);
-            setImageManuallyPicked(false);
-            setUploadError(null);
-            setEditingDraft(
-              draftFromProduct(
-                undefined,
-                selectedCat !== 'all' ? selectedCat : 'water',
-              ),
-            );
-          }}
-          className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522] sm:w-auto"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{t('addProduct')}</span>
-        </button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          {missingArabicCount > 0 ? (
+            <button
+              type="button"
+              disabled={bulkTranslating}
+              onClick={async () => {
+                setBulkTranslating(true);
+                try {
+                  await bulkTranslateMissingProducts();
+                } finally {
+                  setBulkTranslating(false);
+                }
+              }}
+              className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7DD3FC] bg-[#E0F2FE] px-3.5 py-2.5 text-xs font-bold text-[#0369A1] transition hover:bg-[#BAE6FD] disabled:cursor-wait disabled:opacity-60 sm:w-auto dark:border-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]"
+            >
+              {bulkTranslating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Languages className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {bulkTranslating
+                  ? t('translatingLabel')
+                  : `${t('bulkTranslateBtn')} (${missingArabicCount})`}
+              </span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsNewMode(true);
+              setCustomBrandMode(false);
+              setImageManuallyPicked(false);
+              setUploadError(null);
+              setEditingDraft(
+                draftFromProduct(
+                  undefined,
+                  selectedCat !== 'all' ? selectedCat : 'water',
+                ),
+              );
+            }}
+            className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#7F1522] sm:w-auto"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t('addProduct')}</span>
+          </button>
+        </div>
       </div>
 
       {/* Category & Stock Filter Controls */}
@@ -427,6 +657,8 @@ export const ProductsView: React.FC = () => {
                       <img
                         src={getImageUrl(product.imageKey, product.imageUrl)}
                         alt={product.name}
+                        loading="lazy"
+                        decoding="async"
                         className="h-12 w-12 shrink-0 rounded-xl border border-[#E2E8F0] object-cover sm:h-14 sm:w-14 dark:border-[#273552]"
                       />
                       <div className="min-w-0 flex-1">
@@ -445,8 +677,20 @@ export const ProductsView: React.FC = () => {
                           ) : null}
                         </div>
                         <h2 className="font-display mt-1 line-clamp-2 text-sm font-bold text-[#0F172A] sm:truncate sm:text-base dark:text-white">
-                          {product.name}
+                          {language === 'ar' && product.nameAr
+                            ? product.nameAr
+                            : product.name}
                         </h2>
+                        {product.nameAr ? (
+                          <p
+                            dir={language === 'ar' ? 'ltr' : 'rtl'}
+                            className={`truncate text-xs font-semibold text-[#9E1B2A] dark:text-[#FF8FA3] ${
+                              language === 'ar' ? 'text-left' : 'text-right sm:text-left'
+                            }`}
+                          >
+                            {language === 'ar' ? product.name : product.nameAr}
+                          </p>
+                        ) : null}
                         <p className="truncate text-xs text-[#64748B] dark:text-[#94A3B8]">
                           {product.tagline}
                         </p>
@@ -481,16 +725,23 @@ export const ProductsView: React.FC = () => {
 
                   {/* Variations & Inline Stock Steppers */}
                   <div className="mt-3.5 space-y-2 border-t border-[#E2E8F0] pt-3 sm:mt-4 dark:border-[#273552]">
-                    {product.variations.map((v) => (
+                    {product.variations.map((v, vIdx) => (
                       <div
                         key={v.id}
                         className="flex flex-col gap-2.5 rounded-xl bg-[#FAFAFC] p-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-3 sm:py-2 dark:bg-[#1E2A45]"
                       >
                         <div className="flex min-w-0 items-start justify-between gap-2 sm:block sm:flex-1">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-[#0F172A] dark:text-white">
-                              {v.brand} • {v.volume} ({v.sizeLabel})
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              {vIdx > 0 ? (
+                                <span className="shrink-0 rounded-md bg-[#E0F2FE] px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]">
+                                  {language === 'ar' ? 'جملة' : 'Bulk'}
+                                </span>
+                              ) : null}
+                              <p className="truncate font-semibold text-[#0F172A] dark:text-white">
+                                {v.brand} • {v.volume} ({v.sizeLabel})
+                              </p>
+                            </div>
                             <p className="tabular-nums truncate text-[11px] text-[#64748B] dark:text-[#94A3B8]">
                               SKU: {v.sku} •{' '}
                               <strong className="text-[#9E1B2A] dark:text-[#FF8FA3]">
@@ -560,6 +811,41 @@ export const ProductsView: React.FC = () => {
                         </div>
                       </div>
                     ))}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsNewMode(false);
+                        setCustomBrandMode(false);
+                        setImageManuallyPicked(true);
+                        setUploadError(null);
+                        const base = draftFromProduct(product);
+                        if (base.extraVariations.length === 0) {
+                          base.extraVariations = [
+                            createBulkVariationDraft({
+                              brand: base.brand,
+                              volume: base.volume,
+                              sku: base.sku,
+                              stock: base.stock,
+                              index: 1,
+                            }),
+                          ];
+                        }
+                        setEditingDraft(base);
+                      }}
+                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-xl border border-dashed border-[#93C5FD] bg-[#F0F9FF] px-3 py-1.5 text-[11px] font-bold text-[#0369A1] transition hover:border-[#0284C7] hover:bg-[#E0F2FE] dark:border-[#1E3A5F] dark:bg-[#0C2340]/50 dark:text-[#7DD3FC]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>
+                        {product.variations.length > 1
+                          ? language === 'ar'
+                            ? `تعديل خيارات الجملة (${product.variations.length - 1})`
+                            : `Edit Bulk Options (${product.variations.length - 1})`
+                          : language === 'ar'
+                            ? 'إضافة خيار جملة'
+                            : 'Add Bulk Option'}
+                      </span>
+                    </button>
                   </div>
                 </div>
               </article>
@@ -596,16 +882,81 @@ export const ProductsView: React.FC = () => {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block min-w-0 text-xs font-semibold sm:col-span-2">
-                Product Name
+                {t('productNameLabel')}
                 <input
                   required
                   value={editingDraft.name}
                   onChange={(e) =>
                     setEditingDraft({ ...editingDraft, name: e.target.value })
                   }
+                  placeholder="e.g. Anosh Pure 20L Dispenser Jar"
                   className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
                 />
               </label>
+
+              <div className="min-w-0 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="product-name-ar-input"
+                    className="flex items-center gap-2 text-xs font-semibold"
+                  >
+                    <span>{t('productNameArLabel')}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        editingDraft.nameArAuto
+                          ? 'bg-[#E0F2FE] text-[#0369A1] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]'
+                          : 'bg-[#FEF3C7] text-[#92400E] dark:bg-[#78350F] dark:text-[#FDE68A]'
+                      }`}
+                    >
+                      {translatingAr
+                        ? t('translatingLabel')
+                        : editingDraft.nameArAuto
+                          ? t('autoTranslatedBadge')
+                          : t('customArabicBadge')}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!editingDraft.name.trim() || translatingAr}
+                    onClick={() => {
+                      if (!editingDraft) return;
+                      const draftId = editingDraft.id;
+                      const sourceName = editingDraft.name;
+                      const cat = editingDraft.category;
+                      setEditingDraft((prev) =>
+                        prev ? { ...prev, nameArAuto: true } : null,
+                      );
+                      void runLiveTranslation(draftId, sourceName, cat);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E0F2FE] px-2.5 py-1 text-[11px] font-bold text-[#0369A1] hover:bg-[#BAE6FD] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#0C4A6E] dark:text-[#BAE6FD]"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${translatingAr ? 'animate-spin' : ''}`}
+                    />
+                    <span>{t('autoTranslateBtn')}</span>
+                  </button>
+                </div>
+                <input
+                  id="product-name-ar-input"
+                  dir="rtl"
+                  value={editingDraft.nameAr}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    translationSeqRef.current += 1;
+                    setTranslatingAr(false);
+                    setEditingDraft({
+                      ...editingDraft,
+                      nameAr: nextVal,
+                      nameArAuto: false,
+                    });
+                  }}
+                  placeholder={t('productNameArPlaceholder')}
+                  className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-right text-sm dark:border-[#273552] dark:bg-[#1E2A45]"
+                />
+                <span className="mt-1 block text-[11px] font-normal text-[#64748B] dark:text-[#94A3B8]">
+                  {t('productNameArHint')}
+                </span>
+              </div>
 
               <label className="block text-xs font-semibold sm:col-span-2">
                 Tagline
@@ -799,8 +1150,10 @@ export const ProductsView: React.FC = () => {
                       );
                       return pickedBrand?.imageUrl ? (
                         <img
-                          src={pickedBrand.imageUrl}
+                          src={getImageUrl('', pickedBrand.imageUrl)}
                           alt={pickedBrand.nameEn}
+                          loading="lazy"
+                          decoding="async"
                           className="h-9 w-9 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-contain p-0.5 dark:border-[#273552]"
                         />
                       ) : null;
@@ -1005,8 +1358,8 @@ export const ProductsView: React.FC = () => {
                   Price (BD)
                   <input
                     type="number"
-                    step="0.25"
-                    min="0.5"
+                    step="0.001"
+                    min="0.001"
                     required
                     value={editingDraft.price}
                     onChange={(e) =>
@@ -1030,6 +1383,317 @@ export const ProductsView: React.FC = () => {
                   />
                 </label>
               </div>
+
+              {/* Bulk / Additional Pack Options Editor */}
+              <div className="space-y-3 rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] p-3.5 sm:col-span-2 dark:border-[#0C4A6E] dark:bg-[#0C2340]/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#0E3B66] dark:text-[#7DD3FC]">
+                      {language === 'ar'
+                        ? 'خيارات الجملة / العبوات الإضافية'
+                        : 'Bulk / Wholesale Options'}
+                    </p>
+                    <p className="text-[11px] font-normal text-[#475569] dark:text-[#94A3B8]">
+                      {language === 'ar'
+                        ? 'أضف أو عدّل أسعار وعروض الجملة مثل شراء ١٠ كراتين أو اشتر ٢٠ واحصل على ٤ مجاناً'
+                        : 'Add or edit wholesale pack tiers shown inside the mobile product screen'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              extraVariations: [
+                                ...prev.extraVariations,
+                                createBulkVariationDraft({
+                                  brand: prev.brand,
+                                  volume: prev.volume,
+                                  sku: prev.sku,
+                                  stock: prev.stock,
+                                  index: prev.extraVariations.length + 1,
+                                }),
+                              ],
+                            }
+                          : null,
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-[#0E3B66] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#0A2C4D]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {language === 'ar' ? 'إضافة خيار جملة' : 'Add Bulk Option'}
+                    </span>
+                  </button>
+                </div>
+
+                {editingDraft.extraVariations.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#93C5FD] bg-white/70 px-3 py-3 text-center text-[11px] font-medium text-[#64748B] dark:border-[#1E3A5F] dark:bg-[#151E32]/60 dark:text-[#94A3B8]">
+                    {language === 'ar'
+                      ? 'لا توجد خيارات جملة بعد. اضغط "إضافة خيار جملة" لإضافة باقة توفير.'
+                      : 'No bulk options added yet. Click "Add Bulk Option" above to create a wholesale deal.'}
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {editingDraft.extraVariations.map((bv, idx) => (
+                      <div
+                        key={bv.id}
+                        className="space-y-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3 dark:border-[#273552] dark:bg-[#151E32]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#0369A1] dark:text-[#38BDF8]">
+                            <span className="rounded-md bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] dark:bg-[#0C4A6E] dark:text-[#BAE6FD]">
+                              #{idx + 2}
+                            </span>
+                            <span>
+                              {language === 'ar'
+                                ? 'خيار جملة / باقة'
+                                : 'Bulk Option'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingDraft((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      extraVariations:
+                                        prev.extraVariations.filter(
+                                          (_, i) => i !== idx,
+                                        ),
+                                    }
+                                  : null,
+                              )
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#7F1D1D]/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>{language === 'ar' ? 'حذف' : 'Remove'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {BULK_LABEL_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, sizeLabel: preset }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                )
+                              }
+                              className="cursor-pointer rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-[#475569] hover:border-[#0284C7] hover:text-[#0369A1] dark:border-[#273552] dark:bg-[#1E2A45] dark:text-[#CBD5E1]"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <label className="block min-w-0 text-[11px] font-semibold sm:col-span-2">
+                            {language === 'ar'
+                              ? 'اسم العرض / العبوة'
+                              : 'Bulk Pack / Offer Label'}
+                            <input
+                              required
+                              placeholder="e.g. Buy 20 Bundle Get 4 Free"
+                              value={bv.sizeLabel}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, sizeLabel: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            {language === 'ar' ? 'السعر (د.ب)' : 'Bulk Price (BD)'}
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0.001"
+                              required
+                              placeholder="e.g. 12.900"
+                              value={bv.price}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, price: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            {language === 'ar'
+                              ? 'السعر قبل الخصم (اختياري)'
+                              : 'Compare Price (BD, optional)'}
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0.001"
+                              placeholder="e.g. 15.000"
+                              value={bv.originalPrice}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, originalPrice: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            {language === 'ar' ? 'المخزون' : 'Stock Units'}
+                            <input
+                              type="number"
+                              min="0"
+                              required
+                              value={bv.stock}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, stock: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            SKU
+                            <input
+                              value={bv.sku}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, sku: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            {language === 'ar' ? 'الحجم' : 'Volume'}
+                            <input
+                              value={bv.volume}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, volume: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+
+                          <label className="block min-w-0 text-[11px] font-semibold">
+                            {language === 'ar' ? 'العلامة التجارية' : 'Brand'}
+                            <input
+                              value={bv.brand}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditingDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        extraVariations:
+                                          prev.extraVariations.map((item, i) =>
+                                            i === idx
+                                              ? { ...item, brand: val }
+                                              : item,
+                                          ),
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs dark:border-[#273552] dark:bg-[#1E2A45]"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-2 border-t border-[#E2E8F0] pt-4 sm:flex sm:justify-end dark:border-[#273552]">
@@ -1042,9 +1706,10 @@ export const ProductsView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="cursor-pointer rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#7F1522] sm:py-2"
+                disabled={savingProduct}
+                className="cursor-pointer rounded-xl bg-[#9E1B2A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#7F1522] disabled:cursor-wait disabled:opacity-60 sm:py-2"
               >
-                {t('saveChanges')}
+                {savingProduct ? t('translatingLabel') : t('saveChanges')}
               </button>
             </div>
           </form>

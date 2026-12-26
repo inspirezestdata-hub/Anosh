@@ -16,16 +16,25 @@ import {
   User as FirebaseAuthUser,
 } from 'firebase/auth';
 import {
+  arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  DocumentData,
+  getCountFromServer,
   getDoc,
   getDocs,
+  increment,
+  limit,
   onSnapshot,
   orderBy,
   query,
+  QueryDocumentSnapshot,
   setDoc,
+  startAfter,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
@@ -57,6 +66,8 @@ import {
   AdminUserState,
   CategoryMeta,
   CustomerRecord,
+  DeliveryPartner,
+  DeliveryVehicleType,
   Order,
   OrderStatus,
   Product,
@@ -74,6 +85,7 @@ const PREFS_STORAGE_KEY = '@anosh/admin_prefs_v1';
 export interface LowStockAlertItem {
   productId: string;
   productName: string;
+  productNameAr?: string;
   category: ProductCategory;
   imageKey: string;
   variation: ProductVariation;
@@ -96,26 +108,19 @@ export interface AdminToast {
   tone: 'crimson' | 'blue';
 }
 
-export interface RemoveMockDataOptions {
-  removeMockOrders: boolean;
-  removeAllOrders?: boolean;
-  removeMockProducts: boolean;
-  removeAllProducts?: boolean;
-  removeMockBanners: boolean;
-  removeAllBanners?: boolean;
-  removeAllRecoveryRequests?: boolean;
+export interface AnalyticsSummary {
+  totalOrders: number;
+  nonCancelledOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
+  totalRevenue: number;
+  freeDeliveryOrders: number;
+  totalCustomers: number;
+  revenueByCategory: Record<string, number>;
 }
 
-export interface MockDataSummary {
-  mockOrderCount: number;
-  mockProductCount: number;
-  mockBannerCount: number;
-  totalOrderCount: number;
-  totalProductCount: number;
-  totalBannerCount: number;
-  hasBaselineAnalytics: boolean;
-  hasAnyMockData: boolean;
-}
+const ORDERS_PAGE_SIZE = 150;
+const USERS_PAGE_SIZE = 150;
 
 interface AdminContextValue {
   // Auth
@@ -150,12 +155,29 @@ interface AdminContextValue {
   orders: Order[];
   banners: AdminBanner[];
   customers: CustomerRecord[];
+  deliveryPartners: DeliveryPartner[];
   recoveryRequests: AccountRecoveryRequest[];
   revenueSeries: RevenueDayPoint[];
   toast: AdminToast | null;
 
   // Derived metrics
   totalRevenue: number;
+  totalOrdersCount: number;
+  totalCustomersCount: number;
+  serverStatusCounts: Partial<Record<OrderStatus, number>> | null;
+  loadOrdersForStatus: (status: OrderStatus) => Promise<void>;
+  hasMoreOrders: boolean;
+  loadingMoreOrders: boolean;
+  searchingOrders: boolean;
+  loadMoreOrders: () => Promise<void>;
+  searchOrdersByQuery: (term: string) => Promise<void>;
+  clearOrderSearch: () => void;
+  hasMoreCustomers: boolean;
+  loadingMoreCustomers: boolean;
+  searchingCustomers: boolean;
+  loadMoreCustomers: () => Promise<void>;
+  searchCustomersByQuery: (term: string) => Promise<void>;
+  clearCustomerSearch: () => void;
   activePipelineCount: number;
   pendingRecoveryCount: number;
   deliveredOrdersCount: number;
@@ -171,7 +193,18 @@ interface AdminContextValue {
     status: OrderStatus,
     options?: { dismissCancellationRequest?: boolean },
   ) => void;
-  assignCourier: (orderId: string, courierName: string) => void;
+  markOrdersDeliveredBulk: (
+    orderIds: string[],
+  ) => Promise<{ ok: boolean; updatedCount: number; error?: string }>;
+  assignDeliveryPartner: (input: {
+    orderId: string;
+    partnerId: string | null;
+    dispatchNow?: boolean;
+    notifyCustomer?: boolean;
+  }) => Promise<boolean>;
+  upsertDeliveryPartner: (partner: DeliveryPartner) => Promise<boolean>;
+  toggleDeliveryPartnerActive: (partnerId: string) => void;
+  deleteDeliveryPartner: (partnerId: string) => void;
   updateVariationStock: (
     productId: string,
     variationId: string,
@@ -196,6 +229,11 @@ interface AdminContextValue {
   deleteWaterVolumeCategory: (id: string) => void;
   upsertProduct: (product: Product) => void;
   deleteProduct: (productId: string) => void;
+  translateProductName: (
+    text: string,
+    category?: string,
+  ) => Promise<{ textAr: string; provider: string } | null>;
+  bulkTranslateMissingProducts: () => Promise<number>;
   upsertBanner: (banner: AdminBanner) => void;
   toggleBannerActive: (bannerId: string) => void;
   deleteBanner: (bannerId: string) => void;
@@ -205,24 +243,11 @@ interface AdminContextValue {
     file: File,
   ) => Promise<string>;
   exportSnapshot: () => void;
-  resetDemoData: () => Promise<boolean>;
-  resetDataModalOpen: boolean;
-  setResetDataModalOpen: (open: boolean) => void;
   mockDataRemoved: boolean;
-  mockDataSummary: MockDataSummary;
   storeContact: StoreContactInfo;
   storeContactModalOpen: boolean;
   setStoreContactModalOpen: (open: boolean) => void;
   updateStoreContact: (input: StoreContactInfo) => Promise<boolean>;
-  removeMockModalOpen: boolean;
-  setRemoveMockModalOpen: (open: boolean) => void;
-  removeMockData: (options?: RemoveMockDataOptions) => Promise<{
-    ok: boolean;
-    ordersDeleted: number;
-    productsDeleted: number;
-    bannersDeleted: number;
-    error?: string;
-  }>;
   recoverCustomerAccount: (input: {
     targetUid: string;
     newEmail?: string;
@@ -230,6 +255,22 @@ interface AdminContextValue {
     requestId?: string;
     resolutionNote?: string;
   }) => Promise<{ ok: boolean; error?: string; email?: string; passwordReset?: boolean }>;
+  updateCustomer: (input: {
+    targetUid: string;
+    fullName: string;
+    email: string;
+    phone: string;
+    city: string;
+    addressSummary: string;
+  }) => Promise<{ ok: boolean; error?: string; email?: string }>;
+  setCustomerSuspended: (input: {
+    targetUid: string;
+    suspended: boolean;
+    reason?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  deleteCustomer: (
+    targetUid: string,
+  ) => Promise<{ ok: boolean; error?: string; scrubbedOrders?: number }>;
   dismissRecoveryRequest: (
     requestId: string,
     resolutionNote?: string,
@@ -386,10 +427,10 @@ const BASELINE_CATEGORY_REVENUE: Record<string, number> = {
   juices: 1980,
   cakes_bakes: 2210,
   tissue: 1490,
+  baby_care: 0,
   offers: 3890,
 };
 
-const MOCK_ORDER_IDS = new Set(INITIAL_ORDERS.map((o) => o.id));
 const MOCK_PRODUCT_IDS = new Set(INITIAL_PRODUCTS.map((p) => p.id));
 const MOCK_BANNER_IDS = new Set(INITIAL_BANNERS.map((b) => b.id));
 
@@ -433,11 +474,167 @@ function buildLiveRevenueSeries(ordersList: Order[]): RevenueDayPoint[] {
     days.push({
       dateLabel: label,
       shortLabel,
-      revenueBhd: Number((bucket?.revenue ?? 0).toFixed(2)),
+      revenueBhd: Number((bucket?.revenue ?? 0).toFixed(3)),
       ordersCount: bucket?.count ?? 0,
     });
   }
   return days;
+}
+
+function mapOrderDocSnapshot(
+  d: QueryDocumentSnapshot<DocumentData>,
+): Order {
+  const raw = d.data() as Record<string, unknown>;
+  const addr = (raw.address as Record<string, unknown>) ?? {};
+  const status = normalizeOrderStatus(String(raw.status ?? 'accepted'));
+  const cancellationRequested =
+    raw.cancellationRequested === true &&
+    status !== 'cancelled' &&
+    status !== 'rejected' &&
+    status !== 'delivered';
+
+  const areaText = String(addr.area ?? raw.city ?? addr.city ?? 'Kingdom of Bahrain').trim();
+  const flatRaw = String(addr.flatNo ?? '').trim();
+  const houseRaw = String(addr.houseBuilding ?? addr.houseNumber ?? '').trim();
+  const roadRaw = String(addr.roadStreet ?? addr.buildingStreet ?? '').trim();
+  const countryRaw = String(addr.country ?? '').trim() || 'Kingdom of Bahrain';
+
+  const flatLine = flatRaw
+    ? /^(flat|apt|apartment|suite|unit|office|room|شقة)\b/i.test(flatRaw)
+      ? flatRaw
+      : `Flat no: ${flatRaw}`
+    : '';
+  const houseLine = houseRaw
+    ? /^(house|bldg|building|villa|tower|block|house\s*\/\s*building|منزل|بيت|مبنى|فيلا)\b/i.test(houseRaw)
+      ? houseRaw
+      : /^\d+[a-zA-Z]?$/.test(houseRaw)
+        ? `House / Building: ${houseRaw}`
+        : houseRaw
+    : '';
+  const roadLine = roadRaw
+    ? /^(road|rd|street|st|ave|avenue|highway|way|lane|road\s*\/\s*street|طريق|شارع)\b/i.test(roadRaw)
+      ? roadRaw
+      : /^\d+[a-zA-Z]?$/.test(roadRaw)
+        ? `Road / Street: ${roadRaw}`
+        : roadRaw
+    : '';
+
+  const hasStructured = Boolean(flatLine || houseLine || roadLine || String(addr.area ?? '').trim());
+  const streetFallback = String(raw.addressLine ?? addr.street ?? '').trim();
+  const addressLines = hasStructured
+    ? [flatLine, houseLine, roadLine, areaText, countryRaw].filter(Boolean)
+    : [
+        streetFallback,
+        areaText && !streetFallback.toLowerCase().includes(areaText.toLowerCase())
+          ? areaText
+          : '',
+        !streetFallback.toLowerCase().includes('bahrain') &&
+        areaText.toLowerCase() !== 'kingdom of bahrain'
+          ? countryRaw
+          : '',
+      ].filter(Boolean);
+
+  return {
+    id: d.id,
+    orderNumber: String(raw.orderNumber ?? d.id),
+    customerId: String(raw.userId ?? raw.customerId ?? ''),
+    customerName: String(raw.customerName ?? 'Customer'),
+    customerPhone: String(raw.customerPhone ?? ''),
+    city: areaText,
+    addressLine: addressLines.join(', ') || streetFallback,
+    addressLines,
+    items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
+    subtotal: Number(raw.subtotal ?? 0),
+    deliveryFee: Number(raw.deliveryFee ?? 0),
+    firstOrderDiscount: Number(raw.firstOrderDiscount ?? 0),
+    total: Number(raw.total ?? 0),
+    paymentMethod: 'cash_on_delivery',
+    deliverySpeed: raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
+    status,
+    cancellationRequested,
+    cancellationRequestedAt:
+      typeof raw.cancellationRequestedAt === 'string' &&
+      raw.cancellationRequestedAt
+        ? raw.cancellationRequestedAt
+        : undefined,
+    cancellationStatus:
+      raw.cancellationStatus === 'in_review' ||
+      raw.cancellationStatus === 'approved' ||
+      raw.cancellationStatus === 'declined'
+        ? raw.cancellationStatus
+        : 'none',
+    assignedPartnerId:
+      typeof raw.assignedPartnerId === 'string' &&
+      raw.assignedPartnerId.trim()
+        ? raw.assignedPartnerId.trim()
+        : undefined,
+    courierName: String(raw.courierName ?? 'Anosh Dispatch'),
+    courierPhone:
+      typeof raw.courierPhone === 'string' && raw.courierPhone.trim()
+        ? raw.courierPhone.trim()
+        : undefined,
+    courierVehicle:
+      typeof raw.courierVehicle === 'string' && raw.courierVehicle.trim()
+        ? raw.courierVehicle.trim()
+        : undefined,
+    assignedAt:
+      typeof raw.assignedAt === 'string' && raw.assignedAt.trim()
+        ? raw.assignedAt.trim()
+        : undefined,
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    deliveryWindow: String(
+      raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
+    ),
+  };
+}
+
+function mapUserDocToCustomer(
+  d: QueryDocumentSnapshot<DocumentData>,
+): CustomerRecord | null {
+  const raw = d.data() as Record<string, unknown>;
+  if (raw.role === 'admin' || d.id.startsWith('cust-') || d.id.startsWith('demo-')) {
+    return null;
+  }
+  const fcmCount = Array.isArray(raw.fcmTokens) ? raw.fcmTokens.length : 0;
+  const expoCount = Array.isArray(raw.expoPushTokens) ? raw.expoPushTokens.length : 0;
+  return {
+    id: d.id,
+    fullName: String(raw.fullName ?? 'Customer'),
+    email: String(raw.email ?? ''),
+    phone: String(raw.phone ?? ''),
+    city: String(raw.city ?? 'Bahrain'),
+    addressSummary: String(
+      raw.addressSummary ?? 'Registered Firebase customer',
+    ),
+    joinedAt: String(raw.createdAt ?? new Date().toISOString()),
+    notificationsEnabled: raw.notificationsEnabled !== false,
+    pushTokensCount: fcmCount + expoCount,
+    ordersCount:
+      typeof raw.ordersCount === 'number' && Number.isFinite(raw.ordersCount)
+        ? raw.ordersCount
+        : undefined,
+    totalSpend:
+      typeof raw.totalSpend === 'number' && Number.isFinite(raw.totalSpend)
+        ? raw.totalSpend
+        : undefined,
+    lastOrderNumber:
+      typeof raw.lastOrderNumber === 'string' && raw.lastOrderNumber
+        ? raw.lastOrderNumber
+        : undefined,
+    emailLower:
+      typeof raw.emailLower === 'string' ? raw.emailLower : undefined,
+    fullNameLower:
+      typeof raw.fullNameLower === 'string' ? raw.fullNameLower : undefined,
+    suspended: raw.suspended === true,
+    suspendedAt:
+      typeof raw.suspendedAt === 'string' && raw.suspendedAt
+        ? raw.suspendedAt
+        : undefined,
+    suspendedReason:
+      typeof raw.suspendedReason === 'string' && raw.suspendedReason
+        ? raw.suspendedReason
+        : undefined,
+  };
 }
 
 const MOCK_REMOVED_PREF_KEY = 'anosh_admin_mock_removed_v1';
@@ -490,7 +687,18 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   const [updatingOrderIds, setUpdatingOrderIds] = useState<Record<string, boolean>>({});
   const [banners, setBanners] = useState<AdminBanner[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [deliveryPartners, setDeliveryPartners] = useState<DeliveryPartner[]>([]);
   const [recoveryRequests, setRecoveryRequests] = useState<AccountRecoveryRequest[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
+  const [serverOrderCount, setServerOrderCount] = useState<number | null>(null);
+  const [serverUserCount, setServerUserCount] = useState<number | null>(null);
+  const [serverStatusCounts, setServerStatusCounts] = useState<Partial<Record<OrderStatus, number>> | null>(null);
+  const [hasMoreOrders, setHasMoreOrders] = useState(false);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+  const [searchingOrders, setSearchingOrders] = useState(false);
+  const [hasMoreCustomers, setHasMoreCustomers] = useState(false);
+  const [loadingMoreCustomers, setLoadingMoreCustomers] = useState(false);
+  const [searchingCustomers, setSearchingCustomers] = useState(false);
   const [mockDataRemoved, setMockDataRemoved] = useState<boolean>(() =>
     loadSavedMockRemoved(),
   );
@@ -499,8 +707,6 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     whatsappNumber: '39255091',
   });
   const [storeContactModalOpen, setStoreContactModalOpen] = useState(false);
-  const [resetDataModalOpen, setResetDataModalOpen] = useState(false);
-  const [removeMockModalOpen, setRemoveMockModalOpen] = useState(false);
   const [language, setLanguage] = useState<AdminLanguage>(initialPrefs.language);
   const [theme, setTheme] = useState<AdminThemeMode>(initialPrefs.theme);
   const [toast, setToast] = useState<AdminToast | null>(null);
@@ -524,6 +730,15 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
   const latestBannersRef = useRef<AdminBanner[]>([]);
   const usersLoadedRef = useRef(false);
   const latestCustomersRef = useRef<CustomerRecord[]>([]);
+  const activeOrdersRef = useRef<Order[]>([]);
+  const recentOrdersRef = useRef<Order[]>([]);
+  const extraOrdersRef = useRef<Order[]>([]);
+  const searchedOrdersRef = useRef<Order[]>([]);
+  const lastRecentOrderDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const latestUsersPageRef = useRef<CustomerRecord[]>([]);
+  const extraCustomersRef = useRef<CustomerRecord[]>([]);
+  const searchedCustomersRef = useRef<CustomerRecord[]>([]);
+  const lastUserDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -852,71 +1067,40 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     recoveryInitRef.current = false;
     seenRecoveryIdsRef.current = new Set();
 
-    const unsubOrders = onSnapshot(
-      query(collection(adminDb, 'orders'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        const mapped: Order[] = snap.docs.map((d) => {
-          const raw = d.data() as Record<string, unknown>;
-          const addr = (raw.address as Record<string, unknown>) ?? {};
-          const status = normalizeOrderStatus(String(raw.status ?? 'accepted'));
-          const cancellationRequested =
-            raw.cancellationRequested === true &&
-            status !== 'cancelled' &&
-            status !== 'rejected' &&
-            status !== 'delivered';
-          return {
-            id: d.id,
-            orderNumber: String(raw.orderNumber ?? d.id),
-            customerId: String(raw.userId ?? raw.customerId ?? ''),
-            customerName: String(raw.customerName ?? 'Customer'),
-            customerPhone: String(raw.customerPhone ?? ''),
-            city: String(raw.city ?? addr.city ?? 'Bahrain'),
-            addressLine: String(raw.addressLine ?? addr.street ?? ''),
-            items: (Array.isArray(raw.items) ? raw.items : []) as Order['items'],
-            subtotal: Number(raw.subtotal ?? 0),
-            deliveryFee: Number(raw.deliveryFee ?? 0),
-            firstOrderDiscount: Number(raw.firstOrderDiscount ?? 0),
-            total: Number(raw.total ?? 0),
-            paymentMethod: 'cash_on_delivery',
-            deliverySpeed:
-              raw.deliverySpeed === 'fast' ? 'fast' : 'standard',
-            status,
-            cancellationRequested,
-            cancellationRequestedAt:
-              typeof raw.cancellationRequestedAt === 'string' &&
-              raw.cancellationRequestedAt
-                ? raw.cancellationRequestedAt
-                : undefined,
-            cancellationStatus:
-              raw.cancellationStatus === 'in_review' ||
-              raw.cancellationStatus === 'approved' ||
-              raw.cancellationStatus === 'declined'
-                ? raw.cancellationStatus
-                : 'none',
-            courierName: String(raw.courierName ?? 'Anosh Dispatch'),
-            createdAt: String(raw.createdAt ?? new Date().toISOString()),
-            deliveryWindow: String(
-              raw.deliveryWindow ?? raw.estimatedDelivery ?? 'Within 12 hours',
-            ),
-          };
-        });
-        setOrders(mapped);
+    const unsubOrdersActive = (() => {
+      const mergeAndSetOrders = (notifyNew: boolean) => {
+        const byId = new Map<string, Order>();
+        for (const list of [
+          activeOrdersRef.current,
+          recentOrdersRef.current,
+          extraOrdersRef.current,
+          searchedOrdersRef.current,
+        ]) {
+          for (const ord of list) {
+            byId.set(ord.id, ord);
+          }
+        }
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        );
+        setOrders(merged);
 
+        if (!notifyNew) return;
         if (!ordersInitRef.current) {
           ordersInitRef.current = true;
-          seenOrderIdsRef.current = new Set(mapped.map((o) => o.id));
+          seenOrderIdsRef.current = new Set(merged.map((o) => o.id));
           seenCancelReqIdsRef.current = new Set(
-            mapped.filter((o) => o.cancellationRequested).map((o) => o.id),
+            merged.filter((o) => o.cancellationRequested).map((o) => o.id),
           );
           return;
         }
 
-        for (const ord of mapped) {
+        for (const ord of merged) {
           if (!seenOrderIdsRef.current.has(ord.id)) {
             seenOrderIdsRef.current.add(ord.id);
             if (ord.status === 'accepted' || ord.status === 'pending') {
               const title = `New COD Order #${ord.orderNumber}`;
-              const body = `${ord.customerName} • BD ${ord.total.toFixed(2)} (${ord.city})`;
+              const body = `${ord.customerName} • BD ${ord.total.toFixed(3)} (${ord.city})`;
               pushToast(`${title} • ${body}`, 'crimson');
               playAdminAlertTone();
               void fireWebAlertNotification(title, body);
@@ -927,7 +1111,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
             if (!seenCancelReqIdsRef.current.has(ord.id)) {
               seenCancelReqIdsRef.current.add(ord.id);
               const title = `Cancellation Request #${ord.orderNumber}`;
-              const body = `${ord.customerName} requested order cancellation (BD ${ord.total.toFixed(2)})`;
+              const body = `${ord.customerName} requested order cancellation (BD ${ord.total.toFixed(3)})`;
               pushToast(`${title} • ${body}`, 'crimson');
               playAdminAlertTone();
               void fireWebAlertNotification(title, body);
@@ -936,9 +1120,109 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
             seenCancelReqIdsRef.current.delete(ord.id);
           }
         }
+      };
+
+      const unsubRecent = onSnapshot(
+        query(
+          collection(adminDb, 'orders'),
+          orderBy('createdAt', 'desc'),
+          limit(ORDERS_PAGE_SIZE),
+        ),
+        (snap) => {
+          const mapped = snap.docs.map(mapOrderDocSnapshot);
+          recentOrdersRef.current = mapped;
+          if (extraOrdersRef.current.length === 0) {
+            lastRecentOrderDocRef.current =
+              snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+            setHasMoreOrders(snap.docs.length >= ORDERS_PAGE_SIZE);
+          }
+          mergeAndSetOrders(true);
+        },
+        () => {},
+      );
+
+      const unsubOpen = onSnapshot(
+        query(
+          collection(adminDb, 'orders'),
+          where('status', 'in', ['pending', 'accepted', 'processing', 'on_the_way']),
+        ),
+        (snap) => {
+          activeOrdersRef.current = snap.docs.map(mapOrderDocSnapshot);
+          mergeAndSetOrders(true);
+        },
+        () => {},
+      );
+
+      return () => {
+        unsubRecent();
+        unsubOpen();
+      };
+    })();
+
+    const unsubOrders = unsubOrdersActive;
+
+    const unsubAnalytics = onSnapshot(
+      doc(adminDb, 'analytics', 'summary'),
+      (snap) => {
+        if (!snap.exists()) {
+          setAnalyticsSummary(null);
+          return;
+        }
+        const data = snap.data() as Record<string, unknown>;
+        const rawCat =
+          data.revenueByCategory && typeof data.revenueByCategory === 'object'
+            ? (data.revenueByCategory as Record<string, unknown>)
+            : {};
+        const revenueByCategory: Record<string, number> = {};
+        for (const [k, v] of Object.entries(rawCat)) {
+          revenueByCategory[k] = Number(v ?? 0) || 0;
+        }
+        setAnalyticsSummary({
+          totalOrders: Number(data.totalOrders ?? 0) || 0,
+          nonCancelledOrders: Number(data.nonCancelledOrders ?? 0) || 0,
+          deliveredOrders: Number(data.deliveredOrders ?? 0) || 0,
+          cancelledOrders: Number(data.cancelledOrders ?? 0) || 0,
+          totalRevenue: Number(data.totalRevenue ?? 0) || 0,
+          freeDeliveryOrders: Number(data.freeDeliveryOrders ?? 0) || 0,
+          totalCustomers: Number(data.totalCustomers ?? 0) || 0,
+          revenueByCategory,
+        });
       },
       () => {},
     );
+
+    const refreshCountsInitial = async () => {
+      try {
+        const statuses: OrderStatus[] = [
+          'pending',
+          'accepted',
+          'processing',
+          'on_the_way',
+          'delivered',
+          'rejected',
+          'cancelled',
+        ];
+        const [totalSnap, userSnap, ...statusSnaps] = await Promise.all([
+          getCountFromServer(collection(adminDb, 'orders')),
+          getCountFromServer(collection(adminDb, 'users')),
+          ...statuses.map((st) =>
+            getCountFromServer(
+              query(collection(adminDb, 'orders'), where('status', '==', st)),
+            ),
+          ),
+        ]);
+        setServerOrderCount(totalSnap.data().count);
+        setServerUserCount(userSnap.data().count);
+        const nextCounts: Partial<Record<OrderStatus, number>> = {};
+        statuses.forEach((st, i) => {
+          nextCounts[st] = statusSnaps[i].data().count;
+        });
+        setServerStatusCounts(nextCounts);
+      } catch {
+        // Fallback to loaded orders counts
+      }
+    };
+    void refreshCountsInitial();
 
     const unsubBanners = onSnapshot(
       collection(adminDb, 'banners'),
@@ -978,42 +1262,85 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     const unsubUsers = onSnapshot(
-      collection(adminDb, 'users'),
+      query(
+        collection(adminDb, 'users'),
+        orderBy('createdAt', 'desc'),
+        limit(USERS_PAGE_SIZE),
+      ),
       (snap) => {
-        const remoteCustomers: CustomerRecord[] = snap.docs
-          .filter(
-            (d) =>
-              d.data().role !== 'admin' &&
-              !d.id.startsWith('cust-') &&
-              !d.id.startsWith('demo-'),
-          )
-          .map((d) => {
-            const raw = d.data() as Record<string, unknown>;
-            const fcmCount = Array.isArray(raw.fcmTokens) ? raw.fcmTokens.length : 0;
-            const expoCount = Array.isArray(raw.expoPushTokens)
-              ? raw.expoPushTokens.length
-              : 0;
-            return {
-              id: d.id,
-              fullName: String(raw.fullName ?? 'Customer'),
-              email: String(raw.email ?? ''),
-              phone: String(raw.phone ?? ''),
-              city: String(raw.city ?? 'Bahrain'),
-              addressSummary: String(
-                raw.addressSummary ?? 'Registered Firebase customer',
-              ),
-              joinedAt: String(raw.createdAt ?? new Date().toISOString()),
-              notificationsEnabled: raw.notificationsEnabled !== false,
-              pushTokensCount: fcmCount + expoCount,
-            };
-          });
+        const remoteCustomers = snap.docs
+          .map(mapUserDocToCustomer)
+          .filter((c): c is CustomerRecord => c !== null);
+        latestUsersPageRef.current = remoteCustomers;
+        if (extraCustomersRef.current.length === 0) {
+          lastUserDocRef.current =
+            snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+          setHasMoreCustomers(snap.docs.length >= USERS_PAGE_SIZE);
+        }
+        const byId = new Map<string, CustomerRecord>();
+        for (const list of [
+          remoteCustomers,
+          extraCustomersRef.current,
+          searchedCustomersRef.current,
+        ]) {
+          for (const cust of list) {
+            byId.set(cust.id, cust);
+          }
+        }
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          b.joinedAt.localeCompare(a.joinedAt),
+        );
         usersLoadedRef.current = true;
-        latestCustomersRef.current = remoteCustomers;
+        latestCustomersRef.current = merged;
         setCustomers(
-          remoteCustomers.length > 0 || mockDataRemovedRef.current
-            ? remoteCustomers
+          merged.length > 0 || mockDataRemovedRef.current
+            ? merged
             : INITIAL_CUSTOMERS,
         );
+      },
+      () => {},
+    );
+
+    const unsubDeliveryPartners = onSnapshot(
+      query(collection(adminDb, 'deliveryPartners'), orderBy('createdAt', 'desc')),
+      (snap) => {
+        const mapped: DeliveryPartner[] = snap.docs
+          .map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            const rawVehicle = String(raw.vehicleType ?? 'van');
+            const vehicleType: DeliveryVehicleType =
+              rawVehicle === 'pickup' ||
+              rawVehicle === 'car' ||
+              rawVehicle === 'bike'
+                ? rawVehicle
+                : 'van';
+            return {
+              id: d.id,
+              name: String(raw.name ?? '').trim(),
+              phone: String(raw.phone ?? '').trim(),
+              vehicleType,
+              vehiclePlate:
+                typeof raw.vehiclePlate === 'string' && raw.vehiclePlate.trim()
+                  ? raw.vehiclePlate.trim()
+                  : undefined,
+              zone:
+                typeof raw.zone === 'string' && raw.zone.trim()
+                  ? raw.zone.trim()
+                  : undefined,
+              notes:
+                typeof raw.notes === 'string' && raw.notes.trim()
+                  ? raw.notes.trim()
+                  : undefined,
+              active: raw.active !== false,
+              createdAt: String(raw.createdAt ?? new Date().toISOString()),
+              updatedAt:
+                typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
+                  ? raw.updatedAt.trim()
+                  : undefined,
+            };
+          })
+          .filter((p) => p.name.length > 0);
+        setDeliveryPartners(mapped);
       },
       () => {},
     );
@@ -1109,8 +1436,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubCategories();
       unsubProducts();
       unsubOrders();
+      unsubAnalytics();
       unsubBanners();
       unsubUsers();
+      unsubDeliveryPartners();
       unsubRecovery();
     };
   }, [adminUser]);
@@ -1152,6 +1481,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     setAdminUser(null);
     setIsAdminDenied(false);
     setOrders([]);
+    setDeliveryPartners([]);
     setRecoveryRequests([]);
   }, []);
 
@@ -1192,6 +1522,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         ...(dismissCancel ? { dismissCancellationRequest: true } : {}),
       })
         .then(() => {
+          void refreshServerOrderCounts();
           pushToast(
             dismissCancel
               ? 'Cancellation request declined'
@@ -1216,21 +1547,200 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [orders, pushToast],
   );
 
-  const assignCourier = useCallback(
-    (orderId: string, courierName: string) => {
-      updateDoc(doc(adminDb, 'orders', orderId), {
-        courierName,
-        updatedAt: new Date().toISOString(),
-      })
-        .then(() => pushToast(`Assigned courier ${courierName}`))
-        .catch((err) =>
-          pushToast(
-            err instanceof Error ? err.message : 'Could not assign courier',
-            'crimson',
+  const markOrdersDeliveredBulk = useCallback(
+    async (
+      orderIds: string[],
+    ): Promise<{ ok: boolean; updatedCount: number; error?: string }> => {
+      const targetSet = new Set(orderIds.filter(Boolean));
+      if (targetSet.size === 0) {
+        return { ok: true, updatedCount: 0 };
+      }
+      try {
+        if (adminAuth.currentUser) {
+          await ensureOwnerAdminToken(adminAuth.currentUser);
+        }
+        const openSnap = await getDocs(
+          query(
+            collection(adminDb, 'orders'),
+            where('status', 'in', ['pending', 'accepted', 'processing', 'on_the_way']),
           ),
         );
+        const docsToUpdate = openSnap.docs.filter((d) => targetSet.has(d.id));
+        if (docsToUpdate.length === 0) {
+          pushToast('No matching open orders remained to update', 'blue');
+          return { ok: true, updatedCount: 0 };
+        }
+
+        const iso = new Date().toISOString();
+        for (let i = 0; i < docsToUpdate.length; i += 350) {
+          const batch = writeBatch(adminDb);
+          for (const d of docsToUpdate.slice(i, i + 350)) {
+            const raw = d.data() as Record<string, unknown>;
+            const hadCancel = Boolean(raw.cancellationRequested);
+            batch.update(d.ref, {
+              status: 'delivered',
+              estimatedDelivery: 'Delivered',
+              deliveryWindow: 'Delivered',
+              cancellationRequested: false,
+              cancellationStatus: hadCancel
+                ? 'declined'
+                : (raw.cancellationStatus ?? 'none'),
+              updatedAt: iso,
+              timeline: arrayUnion({
+                status: 'delivered',
+                title: 'Delivered',
+                description: 'Marked delivered via Admin bulk update.',
+                timestamp: iso,
+              }),
+            });
+          }
+          await batch.commit();
+        }
+
+        await setDoc(
+          doc(adminDb, 'analytics', 'summary'),
+          {
+            deliveredOrders: increment(docsToUpdate.length),
+            updatedAt: iso,
+          },
+          { merge: true },
+        );
+
+        pushToast(`Marked ${docsToUpdate.length} orders as Delivered`, 'blue');
+        void refreshServerOrderCounts();
+        return { ok: true, updatedCount: docsToUpdate.length };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Bulk update failed.';
+        pushToast(msg, 'crimson');
+        return { ok: false, updatedCount: 0, error: msg };
+      }
     },
     [pushToast],
+  );
+
+  const assignDeliveryPartner = useCallback(
+    async (input: {
+      orderId: string;
+      partnerId: string | null;
+      dispatchNow?: boolean;
+      notifyCustomer?: boolean;
+    }): Promise<boolean> => {
+      const { orderId, partnerId, dispatchNow = false, notifyCustomer = false } = input;
+      setUpdatingOrderIds((prev) => ({ ...prev, [orderId]: true }));
+      try {
+        const fn = callAdminFunction<
+          {
+            orderId: string;
+            partnerId: string | null;
+            dispatchNow?: boolean;
+            notifyCustomer?: boolean;
+          },
+          { ok: boolean; courierName?: string; status?: OrderStatus }
+        >('adminAssignDeliveryPartner');
+        const res = await fn({
+          orderId,
+          partnerId,
+          ...(dispatchNow ? { dispatchNow: true } : {}),
+          ...(notifyCustomer ? { notifyCustomer: true } : {}),
+        });
+        const assignedLabel = res.data.courierName || 'Anosh Dispatch';
+        if (!partnerId) {
+          pushToast('Removed delivery partner assignment', 'blue');
+        } else if (dispatchNow) {
+          pushToast(`Dispatched with ${assignedLabel} (On the Way)`);
+        } else {
+          pushToast(`Assigned ${assignedLabel} to order`, 'blue');
+        }
+        return true;
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : 'Could not assign delivery partner',
+          'crimson',
+        );
+        return false;
+      } finally {
+        setUpdatingOrderIds((prev) => {
+          if (!prev[orderId]) return prev;
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
+        });
+      }
+    },
+    [pushToast],
+  );
+
+  const upsertDeliveryPartner = useCallback(
+    async (partner: DeliveryPartner): Promise<boolean> => {
+      const cleanName = partner.name.trim();
+      const cleanPhone = partner.phone.trim();
+      if (!cleanName || !cleanPhone) {
+        pushToast('Partner name and phone number are required', 'crimson');
+        return false;
+      }
+      const iso = new Date().toISOString();
+      const payload = cleanFirestoreData({
+        ...partner,
+        name: cleanName,
+        phone: cleanPhone,
+        vehiclePlate: partner.vehiclePlate?.trim() || undefined,
+        zone: partner.zone?.trim() || undefined,
+        notes: partner.notes?.trim() || undefined,
+        createdAt: partner.createdAt || iso,
+        updatedAt: iso,
+      });
+      try {
+        await setDoc(doc(adminDb, 'deliveryPartners', partner.id), payload, {
+          merge: true,
+        });
+        pushToast(`Saved delivery partner: ${cleanName}`, 'blue');
+        return true;
+      } catch (err) {
+        reportMutationError(err, 'Failed to save delivery partner');
+        return false;
+      }
+    },
+    [pushToast, reportMutationError],
+  );
+
+  const toggleDeliveryPartnerActive = useCallback(
+    (partnerId: string) => {
+      const target = deliveryPartners.find((p) => p.id === partnerId);
+      if (!target) return;
+      const nextActive = !target.active;
+      updateDoc(doc(adminDb, 'deliveryPartners', partnerId), {
+        active: nextActive,
+        updatedAt: new Date().toISOString(),
+      })
+        .then(() =>
+          pushToast(
+            `${target.name} marked ${nextActive ? 'active' : 'paused'}`,
+            nextActive ? 'blue' : 'crimson',
+          ),
+        )
+        .catch((err) =>
+          reportMutationError(err, 'Failed to toggle delivery partner status'),
+        );
+    },
+    [deliveryPartners, pushToast, reportMutationError],
+  );
+
+  const deleteDeliveryPartner = useCallback(
+    (partnerId: string) => {
+      const target = deliveryPartners.find((p) => p.id === partnerId);
+      deleteDoc(doc(adminDb, 'deliveryPartners', partnerId))
+        .then(() =>
+          pushToast(
+            `Deleted delivery partner${target ? `: ${target.name}` : ''}`,
+            'crimson',
+          ),
+        )
+        .catch((err) =>
+          reportMutationError(err, 'Failed to delete delivery partner'),
+        );
+    },
+    [deliveryPartners, pushToast, reportMutationError],
   );
 
   const updateVariationStock = useCallback(
@@ -1272,18 +1782,75 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const upsertProduct = useCallback(
     (product: Product) => {
-      const payload = cleanFirestoreData({
+      const trimmedNameAr = product.nameAr?.trim();
+      const cleaned = cleanFirestoreData({
         ...product,
+        name: product.name.trim(),
+        tagline: product.tagline.trim(),
+        description: product.description.trim(),
         highlights: [product.tagline],
         defaultVariationId: product.variations[0]?.id ?? '',
         updatedAt: new Date().toISOString(),
       });
+      const payload = {
+        ...cleaned,
+        nameAr: trimmedNameAr ? trimmedNameAr : deleteField(),
+        nameArAuto: trimmedNameAr ? Boolean(product.nameArAuto) : true,
+      };
       setDoc(doc(adminDb, 'products', product.id), payload, { merge: true })
         .then(() => pushToast(`Saved "${product.name}"`, 'crimson'))
         .catch((err) => reportMutationError(err, 'Failed to save product'));
     },
     [pushToast, reportMutationError],
   );
+
+  const translateProductName = useCallback(
+    async (
+      text: string,
+      category?: string,
+    ): Promise<{ textAr: string; provider: string } | null> => {
+      const clean = text.trim();
+      if (!clean) return null;
+      try {
+        const fn = callAdminFunction<
+          { text: string; category?: string },
+          { ok: boolean; textAr: string; provider: string }
+        >('adminTranslateText');
+        const res = await fn({ text: clean, category });
+        return {
+          textAr: String(res.data.textAr ?? '').trim(),
+          provider: String(res.data.provider ?? 'glossary'),
+        };
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const bulkTranslateMissingProducts = useCallback(async (): Promise<number> => {
+    try {
+      const fn = callAdminFunction<
+        Record<string, never>,
+        { ok: boolean; translatedCount: number }
+      >('adminBulkTranslateProducts');
+      const res = await fn({});
+      const count = Number(res.data.translatedCount ?? 0);
+      pushToast(
+        count > 0
+          ? `Auto-translated ${count} product${count === 1 ? '' : 's'} into Arabic`
+          : 'All products already have Arabic names',
+        'blue',
+      );
+      return count;
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Bulk translation failed',
+        'crimson',
+      );
+      return 0;
+    }
+  }, [pushToast]);
 
   const deleteProduct = useCallback(
     (productId: string) => {
@@ -1622,6 +2189,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       orders,
       banners,
       customers,
+      deliveryPartners,
     };
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
       type: 'application/json',
@@ -1633,164 +2201,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     link.click();
     URL.revokeObjectURL(url);
     pushToast('Exported Anosh catalog & orders JSON', 'blue');
-  }, [banners, brands, categories, customers, orders, products, pushToast]);
-
-  const resetDemoData = useCallback(async (): Promise<boolean> => {
-    try {
-      await seedFirestoreCatalog(true);
-      pushToast('Synced Anosh catalog & seed data to Firestore', 'crimson');
-      return true;
-    } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : 'Seed sync failed',
-        'crimson',
-      );
-      return false;
-    }
-  }, [pushToast, seedFirestoreCatalog]);
-
-  const removeMockData = useCallback(
-    async (
-      options: RemoveMockDataOptions = {
-        removeMockOrders: true,
-        removeMockProducts: true,
-        removeMockBanners: true,
-      },
-    ) => {
-      try {
-        if (adminAuth.currentUser) {
-          await ensureOwnerAdminToken(adminAuth.currentUser);
-        }
-
-        const [ordersSnap, prodSnap, bannerSnap, usersSnap, recoverySnap] =
-          await Promise.all([
-            getDocs(collection(adminDb, 'orders')),
-            getDocs(collection(adminDb, 'products')),
-            getDocs(collection(adminDb, 'banners')),
-            getDocs(collection(adminDb, 'users')),
-            options.removeAllRecoveryRequests
-              ? getDocs(collection(adminDb, 'recoveryRequests'))
-              : Promise.resolve(null),
-          ]);
-
-        const deleteRefs: ReturnType<typeof doc>[] = [];
-        let ordersDeleted = 0;
-        let productsDeleted = 0;
-        let bannersDeleted = 0;
-
-        for (const d of ordersSnap.docs) {
-          if (
-            options.removeAllOrders ||
-            (options.removeMockOrders && MOCK_ORDER_IDS.has(d.id))
-          ) {
-            deleteRefs.push(d.ref);
-            ordersDeleted += 1;
-          }
-        }
-
-        for (const d of prodSnap.docs) {
-          if (
-            options.removeAllProducts ||
-            (options.removeMockProducts && MOCK_PRODUCT_IDS.has(d.id))
-          ) {
-            deleteRefs.push(d.ref);
-            productsDeleted += 1;
-          }
-        }
-
-        for (const d of bannerSnap.docs) {
-          if (
-            options.removeAllBanners ||
-            (options.removeMockBanners && MOCK_BANNER_IDS.has(d.id))
-          ) {
-            deleteRefs.push(d.ref);
-            bannersDeleted += 1;
-          }
-        }
-
-        for (const d of usersSnap.docs) {
-          if (d.id.startsWith('cust-') || d.id.startsWith('demo-')) {
-            deleteRefs.push(d.ref);
-          }
-        }
-
-        if (recoverySnap) {
-          for (const d of recoverySnap.docs) {
-            deleteRefs.push(d.ref);
-          }
-        }
-
-        for (let i = 0; i < deleteRefs.length; i += 300) {
-          const batch = writeBatch(adminDb);
-          for (const ref of deleteRefs.slice(i, i + 300)) {
-            batch.delete(ref);
-          }
-          await batch.commit();
-        }
-
-        const iso = new Date().toISOString();
-        await setDoc(
-          doc(adminDb, 'settings', 'store'),
-          {
-            mockDataRemoved: true,
-            initialized: true,
-            removedAt: iso,
-          },
-          { merge: true },
-        );
-
-        mockDataRemovedRef.current = true;
-        setMockDataRemoved(true);
-        try {
-          window.localStorage.setItem(MOCK_REMOVED_PREF_KEY, 'true');
-        } catch {
-          // Ignore storage errors
-        }
-
-        if (options.removeMockProducts || options.removeAllProducts) {
-          setProducts((prev) =>
-            options.removeAllProducts
-              ? []
-              : prev.filter((p) => !MOCK_PRODUCT_IDS.has(p.id)),
-          );
-        }
-        if (options.removeMockBanners || options.removeAllBanners) {
-          setBanners((prev) =>
-            options.removeAllBanners
-              ? []
-              : prev.filter((b) => !MOCK_BANNER_IDS.has(b.id)),
-          );
-        }
-        setCustomers((prev) =>
-          prev.filter((c) => !c.id.startsWith('cust-') && !c.id.startsWith('demo-')),
-        );
-
-        pushToast(
-          `Removed mock data (${ordersDeleted} orders, ${productsDeleted} products, ${bannersDeleted} banners)`,
-          'blue',
-        );
-
-        return {
-          ok: true,
-          ordersDeleted,
-          productsDeleted,
-          bannersDeleted,
-        };
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Failed to remove mock data.';
-        pushToast(msg, 'crimson');
-        return {
-          ok: false,
-          ordersDeleted: 0,
-          productsDeleted: 0,
-          bannersDeleted: 0,
-          error: msg,
-        };
-      }
-    },
-    [pushToast],
-  );
+  }, [banners, brands, categories, customers, deliveryPartners, orders, products, pushToast]);
 
   const updateStoreContact = useCallback(
     async (input: StoreContactInfo): Promise<boolean> => {
@@ -1849,31 +2260,325 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [liveNonCancelledOrders, mockDataRemoved],
   );
 
-  const mockDataSummary = useMemo<MockDataSummary>(() => {
-    const mockOrderCount = orders.filter((o) => MOCK_ORDER_IDS.has(o.id)).length;
-    const mockProductCount = products.filter((p) => MOCK_PRODUCT_IDS.has(p.id)).length;
-    const mockBannerCount = banners.filter((b) => MOCK_BANNER_IDS.has(b.id)).length;
-    const hasBaselineAnalytics = !mockDataRemoved;
-    return {
-      mockOrderCount,
-      mockProductCount,
-      mockBannerCount,
-      totalOrderCount: orders.length,
-      totalProductCount: products.length,
-      totalBannerCount: banners.length,
-      hasBaselineAnalytics,
-      hasAnyMockData:
-        mockOrderCount > 0 ||
-        mockProductCount > 0 ||
-        mockBannerCount > 0 ||
-        hasBaselineAnalytics,
-    };
-  }, [banners, mockDataRemoved, orders, products]);
+  const applyMergedOrders = useCallback(() => {
+    const byId = new Map<string, Order>();
+    for (const list of [
+      activeOrdersRef.current,
+      recentOrdersRef.current,
+      extraOrdersRef.current,
+      searchedOrdersRef.current,
+    ]) {
+      for (const ord of list) {
+        byId.set(ord.id, ord);
+      }
+    }
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+    setOrders(merged);
+  }, []);
 
-  const totalRevenue = useMemo(
-    () => Number((baselineHistoricalTotal + liveOrdersRevenue).toFixed(2)),
-    [baselineHistoricalTotal, liveOrdersRevenue],
+  const applyMergedCustomers = useCallback(() => {
+    const byId = new Map<string, CustomerRecord>();
+    for (const list of [
+      latestUsersPageRef.current,
+      extraCustomersRef.current,
+      searchedCustomersRef.current,
+    ]) {
+      for (const cust of list) {
+        byId.set(cust.id, cust);
+      }
+    }
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      b.joinedAt.localeCompare(a.joinedAt),
+    );
+    latestCustomersRef.current = merged;
+    setCustomers(
+      merged.length > 0 || mockDataRemovedRef.current
+        ? merged
+        : INITIAL_CUSTOMERS,
+    );
+  }, []);
+
+  const refreshServerOrderCounts = useCallback(async () => {
+    try {
+      const statuses: OrderStatus[] = [
+        'pending',
+        'accepted',
+        'processing',
+        'on_the_way',
+        'delivered',
+        'rejected',
+        'cancelled',
+      ];
+      const [totalSnap, ...statusSnaps] = await Promise.all([
+        getCountFromServer(collection(adminDb, 'orders')),
+        ...statuses.map((st) =>
+          getCountFromServer(
+            query(collection(adminDb, 'orders'), where('status', '==', st)),
+          ),
+        ),
+      ]);
+      setServerOrderCount(totalSnap.data().count);
+      const nextCounts: Partial<Record<OrderStatus, number>> = {};
+      statuses.forEach((st, i) => {
+        nextCounts[st] = statusSnaps[i].data().count;
+      });
+      setServerStatusCounts(nextCounts);
+    } catch {
+      // Ignore transient aggregation failures
+    }
+  }, []);
+
+  const loadOrdersForStatus = useCallback(
+    async (status: OrderStatus) => {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(adminDb, 'orders'),
+            where('status', '==', status),
+            orderBy('createdAt', 'desc'),
+            limit(ORDERS_PAGE_SIZE),
+          ),
+        );
+        if (snap.docs.length === 0) return;
+        const mapped = snap.docs.map(mapOrderDocSnapshot);
+        const byId = new Map<string, Order>();
+        for (const o of extraOrdersRef.current) byId.set(o.id, o);
+        for (const o of mapped) byId.set(o.id, o);
+        extraOrdersRef.current = Array.from(byId.values());
+        applyMergedOrders();
+      } catch {
+        // Fallback to already loaded orders
+      }
+    },
+    [applyMergedOrders],
   );
+
+  const loadMoreOrders = useCallback(async () => {
+    if (!lastRecentOrderDocRef.current || loadingMoreOrders) return;
+    setLoadingMoreOrders(true);
+    try {
+      const snap = await getDocs(
+        query(
+          collection(adminDb, 'orders'),
+          orderBy('createdAt', 'desc'),
+          startAfter(lastRecentOrderDocRef.current),
+          limit(ORDERS_PAGE_SIZE),
+        ),
+      );
+      if (snap.docs.length > 0) {
+        lastRecentOrderDocRef.current = snap.docs[snap.docs.length - 1];
+        const nextItems = snap.docs.map(mapOrderDocSnapshot);
+        extraOrdersRef.current = [...extraOrdersRef.current, ...nextItems];
+        applyMergedOrders();
+      }
+      setHasMoreOrders(snap.docs.length >= ORDERS_PAGE_SIZE);
+    } catch (err) {
+      reportMutationError(err, 'Could not load older orders');
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  }, [applyMergedOrders, loadingMoreOrders, reportMutationError]);
+
+  const searchOrdersByQuery = useCallback(
+    async (term: string) => {
+      const clean = term.trim();
+      if (clean.length < 3) {
+        if (searchedOrdersRef.current.length > 0) {
+          searchedOrdersRef.current = [];
+          applyMergedOrders();
+        }
+        return;
+      }
+      setSearchingOrders(true);
+      try {
+        const upper = clean.toUpperCase();
+        const digits = clean.replace(/[^\d+]/g, '');
+        const tasks = [
+          getDocs(
+            query(
+              collection(adminDb, 'orders'),
+              where('orderNumber', '==', upper),
+              limit(20),
+            ),
+          ),
+        ];
+        if (digits.length >= 6) {
+          tasks.push(
+            getDocs(
+              query(
+                collection(adminDb, 'orders'),
+                where('customerPhone', '==', digits),
+                limit(25),
+              ),
+            ),
+          );
+          if (!digits.startsWith('+973') && digits.length === 8) {
+            tasks.push(
+              getDocs(
+                query(
+                  collection(adminDb, 'orders'),
+                  where('customerPhone', '==', `+973 ${digits.slice(0, 4)} ${digits.slice(4)}`),
+                  limit(25),
+                ),
+              ),
+            );
+          }
+        }
+        const snaps = await Promise.all(tasks);
+        const found: Order[] = [];
+        for (const s of snaps) {
+          for (const d of s.docs) {
+            found.push(mapOrderDocSnapshot(d));
+          }
+        }
+        searchedOrdersRef.current = found;
+        applyMergedOrders();
+      } catch {
+        // Fallback to client-side filtering on already loaded orders
+      } finally {
+        setSearchingOrders(false);
+      }
+    },
+    [applyMergedOrders],
+  );
+
+  const clearOrderSearch = useCallback(() => {
+    if (searchedOrdersRef.current.length === 0) return;
+    searchedOrdersRef.current = [];
+    applyMergedOrders();
+  }, [applyMergedOrders]);
+
+  const loadMoreCustomers = useCallback(async () => {
+    if (!lastUserDocRef.current || loadingMoreCustomers) return;
+    setLoadingMoreCustomers(true);
+    try {
+      const snap = await getDocs(
+        query(
+          collection(adminDb, 'users'),
+          orderBy('createdAt', 'desc'),
+          startAfter(lastUserDocRef.current),
+          limit(USERS_PAGE_SIZE),
+        ),
+      );
+      if (snap.docs.length > 0) {
+        lastUserDocRef.current = snap.docs[snap.docs.length - 1];
+        const nextUsers = snap.docs
+          .map(mapUserDocToCustomer)
+          .filter((c): c is CustomerRecord => c !== null);
+        extraCustomersRef.current = [...extraCustomersRef.current, ...nextUsers];
+        applyMergedCustomers();
+      }
+      setHasMoreCustomers(snap.docs.length >= USERS_PAGE_SIZE);
+    } catch (err) {
+      reportMutationError(err, 'Could not load more customers');
+    } finally {
+      setLoadingMoreCustomers(false);
+    }
+  }, [applyMergedCustomers, loadingMoreCustomers, reportMutationError]);
+
+  const searchCustomersByQuery = useCallback(
+    async (term: string) => {
+      const clean = term.trim().toLowerCase();
+      if (clean.length < 2) {
+        if (searchedCustomersRef.current.length > 0) {
+          searchedCustomersRef.current = [];
+          applyMergedCustomers();
+        }
+        return;
+      }
+      setSearchingCustomers(true);
+      try {
+        const end = `${clean}\uf8ff`;
+        const digits = term.replace(/[^\d]/g, '');
+        const tasks = [
+          getDocs(
+            query(
+              collection(adminDb, 'users'),
+              where('fullNameLower', '>=', clean),
+              where('fullNameLower', '<=', end),
+              limit(40),
+            ),
+          ),
+          getDocs(
+            query(
+              collection(adminDb, 'users'),
+              where('emailLower', '>=', clean),
+              where('emailLower', '<=', end),
+              limit(40),
+            ),
+          ),
+        ];
+        if (digits.length >= 6) {
+          tasks.push(
+            getDocs(
+              query(
+                collection(adminDb, 'users'),
+                where('phone', '>=', digits),
+                where('phone', '<=', `${digits}\uf8ff`),
+                limit(30),
+              ),
+            ),
+          );
+          tasks.push(
+            getDocs(
+              query(
+                collection(adminDb, 'users'),
+                where('phone', '>=', `+973${digits}`),
+                where('phone', '<=', `+973${digits}\uf8ff`),
+                limit(30),
+              ),
+            ),
+          );
+        }
+        const snaps = await Promise.all(tasks);
+        const found: CustomerRecord[] = [];
+        for (const s of snaps) {
+          for (const d of s.docs) {
+            const mapped = mapUserDocToCustomer(d);
+            if (mapped) found.push(mapped);
+          }
+        }
+        searchedCustomersRef.current = found;
+        applyMergedCustomers();
+      } catch {
+        // Fallback to filtering loaded customers
+      } finally {
+        setSearchingCustomers(false);
+      }
+    },
+    [applyMergedCustomers],
+  );
+
+  const clearCustomerSearch = useCallback(() => {
+    if (searchedCustomersRef.current.length === 0) return;
+    searchedCustomersRef.current = [];
+    applyMergedCustomers();
+  }, [applyMergedCustomers]);
+
+  const totalOrdersCount = useMemo(
+    () =>
+      analyticsSummary?.totalOrders
+        ? Math.max(analyticsSummary.totalOrders, orders.length)
+        : (serverOrderCount ?? orders.length),
+    [analyticsSummary, orders.length, serverOrderCount],
+  );
+
+  const totalCustomersCount = useMemo(
+    () =>
+      analyticsSummary?.totalCustomers
+        ? Math.max(analyticsSummary.totalCustomers, customers.length)
+        : Math.max(serverUserCount ?? 0, customers.length),
+    [analyticsSummary, customers.length, serverUserCount],
+  );
+
+  const totalRevenue = useMemo(() => {
+    if (mockDataRemoved && analyticsSummary) {
+      return Number(analyticsSummary.totalRevenue.toFixed(3));
+    }
+    return Number((baselineHistoricalTotal + liveOrdersRevenue).toFixed(3));
+  }, [analyticsSummary, baselineHistoricalTotal, liveOrdersRevenue, mockDataRemoved]);
 
   const activePipelineCount = useMemo(
     () =>
@@ -1892,23 +2597,39 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
     [recoveryRequests],
   );
 
-  const deliveredOrdersCount = useMemo(
-    () => orders.filter((o) => o.status === 'delivered').length,
-    [orders],
-  );
+  const deliveredOrdersCount = useMemo(() => {
+    if (mockDataRemoved && analyticsSummary) {
+      return analyticsSummary.deliveredOrders;
+    }
+    return orders.filter((o) => o.status === 'delivered').length;
+  }, [analyticsSummary, mockDataRemoved, orders]);
 
   const freeDeliveryRate = useMemo(() => {
+    if (mockDataRemoved && analyticsSummary && analyticsSummary.nonCancelledOrders > 0) {
+      return Math.round(
+        (analyticsSummary.freeDeliveryOrders /
+          analyticsSummary.nonCancelledOrders) *
+          100,
+      );
+    }
     if (liveNonCancelledOrders.length === 0) return 0;
     const freeCount = liveNonCancelledOrders.filter(
       (o) => o.subtotal >= 7 || o.deliveryFee === 0,
     ).length;
     return Math.round((freeCount / liveNonCancelledOrders.length) * 100);
-  }, [liveNonCancelledOrders]);
+  }, [analyticsSummary, liveNonCancelledOrders, mockDataRemoved]);
 
   const averageOrderValue = useMemo(() => {
+    if (mockDataRemoved && analyticsSummary && analyticsSummary.nonCancelledOrders > 0) {
+      return Number(
+        (
+          analyticsSummary.totalRevenue / analyticsSummary.nonCancelledOrders
+        ).toFixed(3),
+      );
+    }
     if (liveNonCancelledOrders.length === 0) return 0;
-    return Number((liveOrdersRevenue / liveNonCancelledOrders.length).toFixed(2));
-  }, [liveNonCancelledOrders, liveOrdersRevenue]);
+    return Number((liveOrdersRevenue / liveNonCancelledOrders.length).toFixed(3));
+  }, [analyticsSummary, liveNonCancelledOrders, liveOrdersRevenue, mockDataRemoved]);
 
   const lowStockAlerts = useMemo<LowStockAlertItem[]>(() => {
     const items: LowStockAlertItem[] = [];
@@ -1918,6 +2639,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
           items.push({
             productId: p.id,
             productName: p.name,
+            productNameAr: p.nameAr,
             category: p.category,
             imageKey: p.imageKey,
             variation: v,
@@ -1956,9 +2678,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       const baseRevenue = mockDataRemoved
         ? 0
         : (BASELINE_CATEGORY_REVENUE[meta.id] ?? 0);
-      const revenueBhd = Number(
-        (baseRevenue + (orderRevByCat[meta.id] ?? 0)).toFixed(2),
-      );
+      const revenueBhd =
+        mockDataRemoved && analyticsSummary && Object.keys(analyticsSummary.revenueByCategory).length > 0
+          ? Number((analyticsSummary.revenueByCategory[meta.id] ?? 0).toFixed(3))
+          : Number((baseRevenue + (orderRevByCat[meta.id] ?? 0)).toFixed(3));
       return {
         category: meta.id,
         nameEn: meta.nameEn,
@@ -1970,7 +2693,131 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
         accentHex: meta.accentHex,
       };
     });
-  }, [categories, liveNonCancelledOrders, mockDataRemoved, products]);
+  }, [analyticsSummary, categories, liveNonCancelledOrders, mockDataRemoved, products]);
+
+  const updateCustomer = useCallback(
+    async (input: {
+      targetUid: string;
+      fullName: string;
+      email: string;
+      phone: string;
+      city: string;
+      addressSummary: string;
+    }): Promise<{ ok: boolean; error?: string; email?: string }> => {
+      try {
+        const fn = callAdminFunction<
+          typeof input,
+          { ok: boolean; email: string }
+        >('adminUpdateCustomer');
+        const res = await fn(input);
+        const nextEmail = res.data.email || input.email;
+        const patchCustomer = (c: CustomerRecord): CustomerRecord =>
+          c.id === input.targetUid
+            ? {
+                ...c,
+                fullName: input.fullName.trim(),
+                fullNameLower: input.fullName.trim().toLowerCase(),
+                email: nextEmail,
+                emailLower: nextEmail.toLowerCase(),
+                phone: input.phone.trim(),
+                city: input.city.trim() || c.city,
+                addressSummary: input.addressSummary.trim(),
+              }
+            : c;
+        latestUsersPageRef.current = latestUsersPageRef.current.map(patchCustomer);
+        extraCustomersRef.current = extraCustomersRef.current.map(patchCustomer);
+        searchedCustomersRef.current = searchedCustomersRef.current.map(patchCustomer);
+        applyMergedCustomers();
+        pushToast(`Updated customer: ${input.fullName.trim()}`, 'blue');
+        return { ok: true, email: nextEmail };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not update customer.';
+        pushToast(msg, 'crimson');
+        return { ok: false, error: msg };
+      }
+    },
+    [applyMergedCustomers, pushToast],
+  );
+
+  const setCustomerSuspended = useCallback(
+    async (input: {
+      targetUid: string;
+      suspended: boolean;
+      reason?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const fn = callAdminFunction<
+          typeof input,
+          { ok: boolean; suspended: boolean }
+        >('adminSetCustomerSuspended');
+        await fn(input);
+        const iso = new Date().toISOString();
+        const patchCustomer = (c: CustomerRecord): CustomerRecord =>
+          c.id === input.targetUid
+            ? {
+                ...c,
+                suspended: input.suspended,
+                suspendedAt: input.suspended ? iso : undefined,
+                suspendedReason:
+                  input.suspended && input.reason?.trim()
+                    ? input.reason.trim()
+                    : undefined,
+              }
+            : c;
+        latestUsersPageRef.current = latestUsersPageRef.current.map(patchCustomer);
+        extraCustomersRef.current = extraCustomersRef.current.map(patchCustomer);
+        searchedCustomersRef.current = searchedCustomersRef.current.map(patchCustomer);
+        applyMergedCustomers();
+        pushToast(
+          input.suspended ? 'Customer account suspended' : 'Customer account restored',
+          input.suspended ? 'crimson' : 'blue',
+        );
+        return { ok: true };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not update suspension status.';
+        pushToast(msg, 'crimson');
+        return { ok: false, error: msg };
+      }
+    },
+    [applyMergedCustomers, pushToast],
+  );
+
+  const deleteCustomer = useCallback(
+    async (
+      targetUid: string,
+    ): Promise<{ ok: boolean; error?: string; scrubbedOrders?: number }> => {
+      try {
+        const fn = callAdminFunction<
+          { targetUid: string },
+          { ok: boolean; scrubbedOrders: number }
+        >('adminDeleteCustomer');
+        const res = await fn({ targetUid });
+        latestUsersPageRef.current = latestUsersPageRef.current.filter(
+          (c) => c.id !== targetUid,
+        );
+        extraCustomersRef.current = extraCustomersRef.current.filter(
+          (c) => c.id !== targetUid,
+        );
+        searchedCustomersRef.current = searchedCustomersRef.current.filter(
+          (c) => c.id !== targetUid,
+        );
+        setServerUserCount((prev) =>
+          typeof prev === 'number' ? Math.max(0, prev - 1) : prev,
+        );
+        applyMergedCustomers();
+        pushToast('Customer account deleted (order totals preserved)', 'crimson');
+        return { ok: true, scrubbedOrders: res.data.scrubbedOrders };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not delete customer.';
+        pushToast(msg, 'crimson');
+        return { ok: false, error: msg };
+      }
+    },
+    [applyMergedCustomers, pushToast],
+  );
 
   const recoverCustomerAccount = useCallback(
     async (input: {
@@ -2124,10 +2971,27 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       orders,
       banners,
       customers,
+      deliveryPartners,
       recoveryRequests,
       revenueSeries,
       toast,
       totalRevenue,
+      totalOrdersCount,
+      totalCustomersCount,
+      serverStatusCounts,
+      loadOrdersForStatus,
+      hasMoreOrders,
+      loadingMoreOrders,
+      searchingOrders,
+      loadMoreOrders,
+      searchOrdersByQuery,
+      clearOrderSearch,
+      hasMoreCustomers,
+      loadingMoreCustomers,
+      searchingCustomers,
+      loadMoreCustomers,
+      searchCustomersByQuery,
+      clearCustomerSearch,
       activePipelineCount,
       pendingRecoveryCount,
       deliveredOrdersCount,
@@ -2137,7 +3001,11 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       categoryStats,
       updatingOrderIds,
       updateOrderStatus,
-      assignCourier,
+      markOrdersDeliveredBulk,
+      assignDeliveryPartner,
+      upsertDeliveryPartner,
+      toggleDeliveryPartnerActive,
+      deleteDeliveryPartner,
       updateVariationStock,
       restockVariation,
       upsertCategory,
@@ -2154,24 +3022,22 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteWaterVolumeCategory,
       upsertProduct,
       deleteProduct,
+      translateProductName,
+      bulkTranslateMissingProducts,
       upsertBanner,
       toggleBannerActive,
       deleteBanner,
       uploadImageAsset,
       exportSnapshot,
-      resetDemoData,
-      resetDataModalOpen,
-      setResetDataModalOpen,
       mockDataRemoved,
-      mockDataSummary,
       storeContact,
       storeContactModalOpen,
       setStoreContactModalOpen,
       updateStoreContact,
-      removeMockModalOpen,
-      setRemoveMockModalOpen,
-      removeMockData,
       recoverCustomerAccount,
+      updateCustomer,
+      setCustomerSuspended,
+      deleteCustomer,
       dismissRecoveryRequest,
       browserAlertPermission,
       requestBrowserAlerts,
@@ -2202,10 +3068,27 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       orders,
       banners,
       customers,
+      deliveryPartners,
       recoveryRequests,
       revenueSeries,
       toast,
       totalRevenue,
+      totalOrdersCount,
+      totalCustomersCount,
+      serverStatusCounts,
+      loadOrdersForStatus,
+      hasMoreOrders,
+      loadingMoreOrders,
+      searchingOrders,
+      loadMoreOrders,
+      searchOrdersByQuery,
+      clearOrderSearch,
+      hasMoreCustomers,
+      loadingMoreCustomers,
+      searchingCustomers,
+      loadMoreCustomers,
+      searchCustomersByQuery,
+      clearCustomerSearch,
       activePipelineCount,
       pendingRecoveryCount,
       deliveredOrdersCount,
@@ -2215,7 +3098,11 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       categoryStats,
       updatingOrderIds,
       updateOrderStatus,
-      assignCourier,
+      markOrdersDeliveredBulk,
+      assignDeliveryPartner,
+      upsertDeliveryPartner,
+      toggleDeliveryPartnerActive,
+      deleteDeliveryPartner,
       updateVariationStock,
       restockVariation,
       upsertCategory,
@@ -2232,24 +3119,22 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteWaterVolumeCategory,
       upsertProduct,
       deleteProduct,
+      translateProductName,
+      bulkTranslateMissingProducts,
       upsertBanner,
       toggleBannerActive,
       deleteBanner,
       uploadImageAsset,
       exportSnapshot,
-      resetDemoData,
-      resetDataModalOpen,
-      setResetDataModalOpen,
       mockDataRemoved,
-      mockDataSummary,
       storeContact,
       storeContactModalOpen,
       setStoreContactModalOpen,
       updateStoreContact,
-      removeMockModalOpen,
-      setRemoveMockModalOpen,
-      removeMockData,
       recoverCustomerAccount,
+      updateCustomer,
+      setCustomerSuspended,
+      deleteCustomer,
       dismissRecoveryRequest,
       browserAlertPermission,
       requestBrowserAlerts,

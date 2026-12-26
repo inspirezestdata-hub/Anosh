@@ -22,6 +22,13 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FONTS, HIT_SLOP, RADII, SHADOWS } from '../../theme/tokens';
 import { AddressLabel, RootStackParamList } from '../../types';
+import {
+  BAHRAIN_COUNTRY,
+  BAHRAIN_POPULAR_AREAS,
+  formatFlatNoLine,
+  formatHouseBuildingLine,
+  formatRoadStreetLine,
+} from '../../utils/orderLogic';
 import { validatePhone, validateRequired } from '../../utils/validation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AddressForm'>;
@@ -59,27 +66,22 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
   const [label, setLabel] = useState<AddressLabel>(
     editingAddress?.label ?? 'Home',
   );
-  const [houseNumber, setHouseNumber] = useState(
-    editingAddress?.houseNumber ?? '',
+  const [flatNo, setFlatNo] = useState(
+    editingAddress?.flatNo ?? '',
   );
-  const [floorNumber, setFloorNumber] = useState(
-    editingAddress?.floorNumber ?? '',
+  const [houseBuilding, setHouseBuilding] = useState(
+    editingAddress?.houseBuilding ?? editingAddress?.houseNumber ?? '',
   );
-  const [buildingStreet, setBuildingStreet] = useState(
-    editingAddress?.buildingStreet ?? editingAddress?.street ?? '',
+  const [roadStreet, setRoadStreet] = useState(
+    editingAddress?.roadStreet ?? editingAddress?.buildingStreet ?? '',
   );
-  const [areaLocality, setAreaLocality] = useState(
-    editingAddress
-      ? ''
-      : defaultAddress?.buildingStreet ?? 'East Riffa',
+  const [area, setArea] = useState(
+    editingAddress?.area ??
+      editingAddress?.city ??
+      defaultAddress?.area ??
+      defaultAddress?.city ??
+      '',
   );
-  const [city, setCity] = useState(
-    editingAddress?.city ?? defaultAddress?.city ?? 'Riffa',
-  );
-  const [postalCode, setPostalCode] = useState(
-    editingAddress?.postalCode ?? defaultAddress?.postalCode ?? '905',
-  );
-  const [editingLocality, setEditingLocality] = useState(false);
 
   const initialMatchesAccount = editingAddress
     ? Boolean(currentUser) &&
@@ -179,10 +181,9 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
     : phone;
 
   const isFormReady =
-    houseNumber.trim().length > 0 &&
-    floorNumber.trim().length > 0 &&
-    city.trim().length > 0 &&
-    postalCode.trim().length > 0 &&
+    houseBuilding.trim().length > 0 &&
+    roadStreet.trim().length > 0 &&
+    area.trim().length > 0 &&
     resolvedRecipientName.trim().length > 0 &&
     resolvedPhone.trim().length > 0 &&
     saveAs.trim().length > 0;
@@ -191,10 +192,9 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
     if (isSaving) return;
 
     const err =
-      validateRequired(houseNumber, 'House / Flat Number') ||
-      validateRequired(floorNumber, 'Floor Number') ||
-      validateRequired(city, 'City') ||
-      validateRequired(postalCode, 'Block / Postal code') ||
+      validateRequired(houseBuilding, 'House / Building') ||
+      validateRequired(roadStreet, 'Road / Street') ||
+      validateRequired(area, 'Area') ||
       validateRequired(resolvedRecipientName, 'Receiver name') ||
       validatePhone(resolvedPhone) ||
       validateRequired(saveAs, 'Save address as');
@@ -207,13 +207,19 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
     setFormError(null);
     setIsSaving(true);
 
-    const formattedParts = [
-      houseNumber.trim(),
-      `Floor ${floorNumber.trim()}`,
-      buildingStreet.trim(),
-      areaLocality.trim(),
-    ].filter(Boolean);
-    const composedStreet = formattedParts.join(', ');
+    const cleanFlatNo = flatNo.trim();
+    const cleanHouseBuilding = houseBuilding.trim();
+    const cleanRoadStreet = roadStreet.trim();
+    const cleanArea = area.trim();
+
+    const composedStreet = [
+      formatFlatNoLine(cleanFlatNo),
+      formatHouseBuildingLine(cleanHouseBuilding),
+      formatRoadStreetLine(cleanRoadStreet),
+    ]
+      .filter(Boolean)
+      .join(', ');
+
     const trimmedSaveAs = saveAs.trim();
     const customLabel =
       trimmedSaveAs &&
@@ -227,31 +233,40 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
         ? await updateAddress(editingAddress.id, {
             label,
             customLabel,
-            houseNumber: houseNumber.trim(),
-            floorNumber: floorNumber.trim(),
-            buildingStreet: buildingStreet.trim() || undefined,
+            flatNo: cleanFlatNo || undefined,
+            houseBuilding: cleanHouseBuilding,
+            roadStreet: cleanRoadStreet,
+            area: cleanArea,
+            country: BAHRAIN_COUNTRY,
+            houseNumber: cleanHouseBuilding,
+            floorNumber: undefined,
+            buildingStreet: cleanRoadStreet,
             recipientName: resolvedRecipientName.trim(),
             phone: resolvedPhone.trim(),
             street: composedStreet,
             landmark: instructions.trim() || undefined,
             photoUri,
-            city: city.trim(),
-            postalCode: postalCode.trim(),
+            city: cleanArea,
+            postalCode: '',
             isDefault: editingAddress.isDefault,
           })
         : await addAddress({
             label,
             customLabel,
-            houseNumber: houseNumber.trim(),
-            floorNumber: floorNumber.trim(),
-            buildingStreet: buildingStreet.trim() || undefined,
+            flatNo: cleanFlatNo || undefined,
+            houseBuilding: cleanHouseBuilding,
+            roadStreet: cleanRoadStreet,
+            area: cleanArea,
+            country: BAHRAIN_COUNTRY,
+            houseNumber: cleanHouseBuilding,
+            buildingStreet: cleanRoadStreet,
             recipientName: resolvedRecipientName.trim(),
             phone: resolvedPhone.trim(),
             street: composedStreet,
             landmark: instructions.trim() || undefined,
             photoUri,
-            city: city.trim(),
-            postalCode: postalCode.trim(),
+            city: cleanArea,
+            postalCode: '',
             isDefault: addresses.length === 0,
           });
 
@@ -267,14 +282,6 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
       setIsSaving(false);
     }
   };
-
-  const formattedLocalitySummary = [
-    areaLocality.trim(),
-    city.trim(),
-    postalCode.trim(),
-  ]
-    .filter(Boolean)
-    .join(', ');
 
   return (
     <SafeScreen
@@ -399,173 +406,154 @@ export const AddressFormScreen: React.FC<Props> = ({ navigation, route }) => {
               })}
             </View>
 
-            <TextInput
-              value={houseNumber}
-              onChangeText={setHouseNumber}
-              placeholder="House / Flat Number *"
-              placeholderTextColor={colors.textTertiary}
-              style={[
-                styles.outlinedInput,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surface,
-                },
-              ]}
-            />
-
-            <TextInput
-              value={floorNumber}
-              onChangeText={setFloorNumber}
-              placeholder="Floor Number *"
-              placeholderTextColor={colors.textTertiary}
-              style={[
-                styles.outlinedInput,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surface,
-                },
-              ]}
-            />
-
-            <TextInput
-              value={buildingStreet}
-              onChangeText={setBuildingStreet}
-              placeholder="Building / Street (Recommended)"
-              placeholderTextColor={colors.textTertiary}
-              style={[
-                styles.outlinedInput,
-                {
-                  color: colors.textPrimary,
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surface,
-                },
-              ]}
-            />
-
-            {/* Area / Locality Box + Map Thumbnail Edit Button */}
-            <View style={styles.localityRow}>
-              <Pressable
-                onPress={() => {
-                  triggerLayoutEase();
-                  setEditingLocality((v) => !v);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Edit Area and Locality"
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {t('address.flatNoLabel')}
+              </Text>
+              <TextInput
+                value={flatNo}
+                onChangeText={setFlatNo}
+                placeholder={t('address.flatNoPlaceholder')}
+                placeholderTextColor={colors.textTertiary}
                 style={[
-                  styles.localityBox,
+                  styles.outlinedInput,
                   {
-                    borderColor: editingLocality
-                      ? colors.primary
-                      : colors.borderStrong,
+                    color: colors.textPrimary,
+                    borderColor: colors.borderStrong,
                     backgroundColor: colors.surface,
                   },
                 ]}
-              >
-                <Text
-                  style={[
-                    styles.notchedLabel,
-                    {
-                      backgroundColor: colors.surface,
-                      color: colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Area/Locality
-                </Text>
-                <Text
-                  style={[
-                    styles.localityValue,
-                    { color: colors.textSecondary },
-                  ]}
-                  numberOfLines={2}
-                >
-                  {formattedLocalitySummary || 'Tap Edit to set area & city'}
-                </Text>
-              </Pressable>
+              />
+            </View>
 
-              <Pressable
-                onPress={() => {
-                  triggerLayoutEase();
-                  setEditingLocality((v) => !v);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Edit locality on map"
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {t('address.houseBuildingLabel')}
+              </Text>
+              <TextInput
+                value={houseBuilding}
+                onChangeText={setHouseBuilding}
+                placeholder={t('address.houseBuildingPlaceholder')}
+                placeholderTextColor={colors.textTertiary}
                 style={[
-                  styles.mapEditCard,
+                  styles.outlinedInput,
+                  {
+                    color: colors.textPrimary,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {t('address.roadStreetLabel')}
+              </Text>
+              <TextInput
+                value={roadStreet}
+                onChangeText={setRoadStreet}
+                placeholder={t('address.roadStreetPlaceholder')}
+                placeholderTextColor={colors.textTertiary}
+                style={[
+                  styles.outlinedInput,
+                  {
+                    color: colors.textPrimary,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {t('address.areaLabel')}
+              </Text>
+              <TextInput
+                value={area}
+                onChangeText={setArea}
+                placeholder={t('address.areaPlaceholder')}
+                placeholderTextColor={colors.textTertiary}
+                style={[
+                  styles.outlinedInput,
+                  {
+                    color: colors.textPrimary,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                ]}
+              />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.areaChipsRow}
+              >
+                {BAHRAIN_POPULAR_AREAS.map((areaName) => {
+                  const selected =
+                    area.trim().toLowerCase() === areaName.toLowerCase();
+                  return (
+                    <Pressable
+                      key={areaName}
+                      onPress={() => setArea(areaName)}
+                      style={[
+                        styles.areaChip,
+                        {
+                          backgroundColor: selected
+                            ? colors.primarySoft
+                            : colors.surfaceBlueTint,
+                          borderColor: selected
+                            ? colors.primary
+                            : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.areaChipText,
+                          {
+                            color: selected
+                              ? colors.primaryDark
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {areaName}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                {t('address.countryLabel')}
+              </Text>
+              <View
+                style={[
+                  styles.countryReadonlyBox,
                   {
                     backgroundColor: colors.surfaceBlueTint,
                     borderColor: colors.border,
                   },
                 ]}
               >
-                <View
-                  pointerEvents="none"
-                  style={[styles.mapLineH, { backgroundColor: colors.border }]}
+                <Ionicons
+                  name="location"
+                  size={17}
+                  color={colors.primaryDark}
                 />
-                <View
-                  pointerEvents="none"
-                  style={[styles.mapLineV, { backgroundColor: colors.border }]}
-                />
-                <Ionicons name="location" size={22} color={colors.primary} />
-                <Text style={[styles.mapEditLabel, { color: colors.primaryDark }]}>
-                  {editingLocality ? 'Done' : 'Edit'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {editingLocality ? (
-              <View style={styles.localityExpanded}>
-                <TextInput
-                  value={areaLocality}
-                  onChangeText={setAreaLocality}
-                  placeholder="Area / Neighborhood (e.g. East Riffa, Seef)"
-                  placeholderTextColor={colors.textTertiary}
+                <Text
                   style={[
-                    styles.outlinedInput,
-                    {
-                      color: colors.textPrimary,
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surface,
-                    },
+                    styles.countryReadonlyText,
+                    { color: colors.textPrimary },
                   ]}
-                />
-                <View style={styles.twoColRow}>
-                  <TextInput
-                    value={city}
-                    onChangeText={setCity}
-                    placeholder="City * (e.g. Riffa, Manama)"
-                    placeholderTextColor={colors.textTertiary}
-                    style={[
-                      styles.outlinedInput,
-                      styles.twoColHalf,
-                      {
-                        color: colors.textPrimary,
-                        borderColor: colors.borderStrong,
-                        backgroundColor: colors.surface,
-                      },
-                    ]}
-                  />
-                  <TextInput
-                    value={postalCode}
-                    onChangeText={setPostalCode}
-                    placeholder="Block / Postal Code * (e.g. 905)"
-                    keyboardType="number-pad"
-                    placeholderTextColor={colors.textTertiary}
-                    style={[
-                      styles.outlinedInput,
-                      styles.twoColHalf,
-                      {
-                        color: colors.textPrimary,
-                        borderColor: colors.borderStrong,
-                        backgroundColor: colors.surface,
-                      },
-                    ]}
-                  />
-                </View>
+                >
+                  {t('address.countryValue')}
+                </Text>
               </View>
-            ) : null}
+            </View>
           </View>
 
           {/* Section 2: Receiver Details */}
@@ -950,77 +938,41 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.body,
     fontSize: 14.5,
   },
-  localityRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: 10,
-    marginTop: 4,
+  fieldGroup: {
+    gap: 5,
   },
-  localityBox: {
-    flex: 1,
+  fieldLabel: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 12.5,
+    paddingHorizontal: 2,
+  },
+  areaChipsRow: {
+    gap: 7,
+    paddingTop: 4,
+    paddingBottom: 2,
+  },
+  areaChip: {
+    borderWidth: 1,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  areaChipText: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 12,
+  },
+  countryReadonlyBox: {
     borderWidth: 1,
     borderRadius: RADII.md,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    justifyContent: 'center',
-    position: 'relative',
-    minHeight: 68,
-  },
-  notchedLabel: {
-    position: 'absolute',
-    top: -9,
-    left: 11,
-    paddingHorizontal: 5,
-    fontFamily: FONTS.body,
-    fontSize: 12,
-  },
-  localityValue: {
-    fontFamily: FONTS.body,
-    fontSize: 13.5,
-    lineHeight: 19,
-  },
-  mapEditCard: {
-    width: 80,
-    minHeight: 68,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  mapLineH: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: '50%',
-    height: 1,
-    opacity: 0.7,
-    transform: [{ rotate: '-10deg' }],
-  },
-  mapLineV: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: '48%',
-    width: 1,
-    opacity: 0.7,
-    transform: [{ rotate: '12deg' }],
-  },
-  mapEditLabel: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 12,
-  },
-  localityExpanded: {
-    gap: 10,
-  },
-  twoColRow: {
+    minHeight: 48,
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'center',
+    gap: 8,
   },
-  twoColHalf: {
-    flex: 1,
+  countryReadonlyText: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 14.5,
   },
   accountCheckboxRow: {
     flexDirection: 'row',

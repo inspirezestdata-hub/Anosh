@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Trash2, Upload, X } from 'lucide-react';
 import { useAdmin } from '../context/AdminContext';
+import { getImageUrl } from '../data/seed';
 import { ProductCategory, StoreBrandMeta } from '../types';
 
 const BRAND_ACCENT_CHOICES = [
@@ -193,7 +194,7 @@ export const BrandModal: React.FC<BrandModalProps> = ({
               <div className="flex aspect-[1.4] w-full items-center justify-center bg-white p-2">
                 {draft.imageUrl ? (
                   <img
-                    src={draft.imageUrl}
+                    src={getImageUrl('', draft.imageUrl)}
                     alt={previewTitle}
                     className="h-full w-full object-contain"
                   />

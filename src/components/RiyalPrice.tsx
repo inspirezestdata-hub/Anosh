@@ -86,7 +86,7 @@ const RiyalPriceBase: React.FC<RiyalPriceProps> = ({
           strikethrough ? styles.strikethrough : undefined,
         ]}
       >
-        {amount.toFixed(2)}
+        {amount.toFixed(3)}
         {suffix ?? ''}
       </Text>
     </View>

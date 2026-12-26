@@ -25,7 +25,8 @@ export const CATEGORIES_META: CategoryMeta[] = [
   { id: 'juices', nameEn: 'Juices', nameAr: 'عصائر', imageKey: 'product-soda-orange', accentHex: '#0369A1', active: true, sortOrder: 5 },
   { id: 'cakes_bakes', nameEn: 'Cakes & Bakes', nameAr: 'كيك ومخبوزات', imageKey: 'product-cakes-bakes', accentHex: '#B91C2E', active: true, sortOrder: 6 },
   { id: 'tissue', nameEn: 'Tissue', nameAr: 'مناديل', imageKey: 'product-tissue', accentHex: '#0284C7', active: true, sortOrder: 7 },
-  { id: 'offers', nameEn: 'Anosh Offers', nameAr: 'عروض أنوش', imageKey: 'product-anosh-offer', accentHex: '#9E1B2A', active: true, sortOrder: 8 },
+  { id: 'baby_care', nameEn: 'Baby Care', nameAr: 'العناية بالطفل', imageKey: 'product-tissue', accentHex: '#0EA5E9', active: true, sortOrder: 8 },
+  { id: 'offers', nameEn: 'Anosh Offers', nameAr: 'عروض أنوش', imageKey: 'product-anosh-offer', accentHex: '#9E1B2A', active: true, sortOrder: 9 },
 ];
 
 export const CATEGORY_MAP: Record<ProductCategory, CategoryMeta> = Object.fromEntries(
@@ -1135,18 +1136,28 @@ export const CATEGORY_PRODUCT_DEFAULTS: Record<
   juices: { subCategory: 'citrus_juices', defaultBrand: 'SunPress', defaultImageKey: 'product-soda-orange' },
   cakes_bakes: { subCategory: 'pastry_cakes', defaultBrand: 'Golden Crust', defaultImageKey: 'product-cakes-bakes' },
   tissue: { subCategory: 'facial_tissue', defaultBrand: 'Anosh Velvet', defaultImageKey: 'product-tissue' },
+  baby_care: { subCategory: 'baby_diapers', defaultBrand: 'Snuggy Baby Diaper', defaultImageKey: 'product-tissue' },
   offers: { subCategory: 'bundle_deals', defaultBrand: 'Anosh', defaultImageKey: 'product-anosh-offer' },
 };
 
 export function formatBhd(amount: number): string {
   return `BD ${amount.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
   })}`;
 }
 
+const LEGACY_STORAGE_RE =
+  /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/anosh-trading-bh\.firebasestorage\.app\/o\/catalog%2Flegacy%2F(products|brands)%2F([^?%]+)\.(?:jpe?g|png|webp)\b/i;
+
 export function getImageUrl(imageKey: string, imageUrl?: string): string {
-  if (imageUrl && /^https?:\/\//i.test(imageUrl)) return imageUrl;
+  if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
+    const match = LEGACY_STORAGE_RE.exec(imageUrl.trim());
+    if (match) {
+      return `/catalog/${match[1]}/${match[2]}.webp`;
+    }
+    return imageUrl;
+  }
   if (imageKey === 'anosh-logo') return '/images/anosh-logo.png';
   return `/images/${imageKey}.jpg`;
 }

@@ -201,6 +201,12 @@ export const TISSUE_SUBCATEGORIES = [
   { id: 'kitchen_rolls', label: 'Rolls & Towels', icon: 'disc-outline' as const },
 ] as const;
 
+export const BABY_CARE_SUBCATEGORIES = [
+  { id: 'all', label: 'All Baby Care', icon: 'happy-outline' as const },
+  { id: 'baby_diapers', label: 'Diapers', icon: 'heart-outline' as const },
+  { id: 'baby_pants', label: 'Baby Pants', icon: 'shield-checkmark-outline' as const },
+] as const;
+
 export const OFFER_SUBCATEGORIES = [
   { id: 'all', label: 'All Offers', icon: 'pricetag-outline' as const },
   { id: 'bundle_deals', label: 'Combo Bundles', icon: 'gift-outline' as const },
@@ -215,6 +221,7 @@ export const SUBCATEGORIES_BY_CATEGORY = {
   juices: JUICES_SUBCATEGORIES,
   cakes_bakes: CAKES_BAKES_SUBCATEGORIES,
   tissue: TISSUE_SUBCATEGORIES,
+  baby_care: BABY_CARE_SUBCATEGORIES,
   offers: OFFER_SUBCATEGORIES,
 } as const;
 
@@ -1899,7 +1906,7 @@ export const DEMO_USER: User = {
   id: 'user-demo-1',
   fullName: 'Anosh Demo Customer',
   email: 'alex@anosh.app',
-  phone: '+1 555 234 8890',
+  phone: '+973 3925 5091',
   passwordHash: hashPasswordSync('Anosh123'),
   notificationsEnabled: true,
   createdAt: '2026-10-15T09:00:00.000Z',
@@ -1910,24 +1917,34 @@ export const DEMO_ADDRESSES: DeliveryAddress[] = [
     id: 'addr-demo-1',
     userId: 'user-demo-1',
     label: 'Home',
+    flatNo: '4',
+    houseBuilding: 'Building 1311',
+    roadStreet: 'Road 533',
+    area: 'East Riffa',
+    country: 'Kingdom of Bahrain',
     recipientName: 'Anosh Demo Customer',
-    phone: '+1 555 234 8890',
-    street: '420 Bluewater Avenue, Apt 4B',
-    landmark: 'Opposite Harbor Park Gate',
-    city: 'Seattle',
-    postalCode: '98101',
+    phone: '+973 3925 5091',
+    street: 'Flat no: 4, Building 1311, Road 533',
+    landmark: 'Near East Riffa Mosque',
+    city: 'East Riffa',
+    postalCode: '',
     isDefault: true,
   },
   {
     id: 'addr-demo-2',
     userId: 'user-demo-1',
     label: 'Office',
+    flatNo: 'Suite 12',
+    houseBuilding: 'Building 880',
+    roadStreet: 'Road 2412',
+    area: 'Juffair',
+    country: 'Kingdom of Bahrain',
     recipientName: 'Anosh Demo Customer',
-    phone: '+1 555 234 8890',
-    street: '880 Crimson Plaza, Suite 12',
+    phone: '+973 3925 5091',
+    street: 'Suite 12, Building 880, Road 2412',
     landmark: 'Reception Desk B',
-    city: 'Seattle',
-    postalCode: '98104',
+    city: 'Juffair',
+    postalCode: '',
     isDefault: false,
   },
 ];
@@ -1940,6 +1957,7 @@ const CATEGORY_DISPLAY_NAMES: Record<ProductCategory, string> = {
   juices: 'Juices',
   cakes_bakes: 'Cakes & Bakes',
   tissue: 'Tissue',
+  baby_care: 'Baby Care',
   offers: 'Anosh Offers',
 };
 

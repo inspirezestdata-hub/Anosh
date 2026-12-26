@@ -7,6 +7,7 @@ import { BannersView } from './views/BannersView';
 import { CategoriesView } from './views/CategoriesView';
 import { CustomersView } from './views/CustomersView';
 import { DashboardView } from './views/DashboardView';
+import { DeliveryPartnersView } from './views/DeliveryPartnersView';
 import { NotificationsView } from './views/NotificationsView';
 import { OrdersView } from './views/OrdersView';
 import { ProductsView } from './views/ProductsView';
@@ -19,6 +20,8 @@ const AdminRouter: React.FC = () => {
       return <DashboardView />;
     case 'orders':
       return <OrdersView />;
+    case 'delivery_partners':
+      return <DeliveryPartnersView />;
     case 'categories':
       return <CategoriesView />;
     case 'products':

@@ -21,16 +21,21 @@ import {
   canCustomerCancelOrder,
   filterAndSortProducts,
   findVariation,
+  formatBahrainAddressInline,
+  formatBahrainAddressLines,
+  getAddressAreaLabel,
   getBrandsForCategory,
   getNextOrderStatus,
   getOrderStatusLabel,
   getStockMeta,
+  hasAssignedDeliveryPartner,
   isActiveOrderStatus,
   isCancellationInReview,
   isFirstOrderDiscountEligible,
   normalizeOrderStatus,
   normalizeVolumeToken,
   productMatchesWaterVolume,
+  resolveLocalizedProductCopy,
   resolveNotificationTarget,
   sanitizeStoreBrandList,
   validateMinimumOrder,
@@ -65,7 +70,8 @@ test('validation helpers enforce valid email, phone, password and deterministic 
 
   assert.equal(hashPasswordSync('Anosh123'), hashPasswordSync('Anosh123'));
   assert.notEqual(hashPasswordSync('Anosh123'), hashPasswordSync('Other123'));
-  assert.equal(formatCurrency(4.5), 'BD 4.50');
+  assert.equal(formatCurrency(4.5), 'BD 4.500');
+  assert.equal(formatCurrency(0.625), 'BD 0.625');
   assert.equal(MIN_ORDER_AMOUNT, 7);
 });
 
@@ -234,7 +240,7 @@ test('calculateCartTotals computes subtotal, savings, and free delivery threshol
   assert.equal(firstOrderLarge.firstOrderDiscount, 1);
   assert.equal(
     firstOrderLarge.total,
-    Number(Math.max(0, largeTotals.total - 1).toFixed(2)),
+    Number(Math.max(0, largeTotals.total - 1).toFixed(3)),
   );
   assert.equal(isFirstOrderDiscountEligible([]), true);
   assert.equal(isFirstOrderDiscountEligible([{ status: 'cancelled' }]), true);
@@ -243,6 +249,32 @@ test('calculateCartTotals computes subtotal, savings, and free delivery threshol
 });
 
 test('buildOrderRecord creates Cash on Delivery order and status progression', () => {
+  const babyCareProduct = {
+    ...INITIAL_PRODUCTS[0],
+    id: 'test-baby-care-1',
+    name: 'Snuggy Baby Diaper Small',
+    category: 'baby_care' as const,
+    subCategory: 'baby_diapers' as const,
+    variations: [
+      {
+        ...INITIAL_PRODUCTS[0].variations[0],
+        id: 'test-var-snuggy',
+        brand: 'Snuggy Baby Diaper',
+        price: 0.625,
+      },
+    ],
+  };
+  const babyFiltered = filterAndSortProducts([babyCareProduct], {
+    category: 'baby_care',
+    query: 'snuggy',
+  });
+  assert.equal(babyFiltered.length, 1);
+  const filsTotals = calculateCartTotals(
+    [{ id: 'fc1', productId: babyCareProduct.id, variationId: 'test-var-snuggy', quantity: 1 }],
+    [babyCareProduct],
+  );
+  assert.equal(filsTotals.subtotal, 0.625);
+
   const { order, notification } = buildOrderRecord({
     userId: DEMO_USER.id,
     customerName: DEMO_USER.fullName,
@@ -400,7 +432,7 @@ test('i18n translations provide complete English and Arabic parity across UI and
     assert.ok(ar && ar.title.length > 0, `Missing AR copy for banner ${banner.id}`);
   }
 
-  assert.equal(Object.keys(CATEGORY_LABELS_AR).length, 8);
+  assert.equal(Object.keys(CATEGORY_LABELS_AR).length, 9);
 });
 
 test('omitUndefined strips optional undefined address fields before Firestore writes', () => {
@@ -505,13 +537,11 @@ test('sanitizeStoreBrandList & getBrandsForCategory preserve uploaded brand phot
     'https://firebasestorage.googleapis.com/v0/b/anosh/o/mai-dubai.png',
   );
 
-  // Admin-added brands in non-water/softdrink categories activate brand cards for that category
-  const juiceBrands = getBrandsForCategory('juices', parsed, INITIAL_PRODUCTS);
-  assert.ok(juiceBrands);
-  assert.equal(juiceBrands?.[0]?.id, 'SunPress');
-  assert.equal(juiceBrands?.[0]?.imageUrl, 'https://example.com/sunpress.jpg');
-
-  // Categories without configured brands keep direct product browsing
+  // Non-water/softdrink categories always skip the brand selection page and show products directly
+  assert.equal(getBrandsForCategory('juices', parsed, INITIAL_PRODUCTS), undefined);
+  assert.equal(getBrandsForCategory('baby_care', parsed, INITIAL_PRODUCTS), undefined);
+  assert.equal(getBrandsForCategory('cakes_bakes', parsed, INITIAL_PRODUCTS), undefined);
+  assert.equal(getBrandsForCategory('sparkling_water', parsed, INITIAL_PRODUCTS), undefined);
   assert.equal(getBrandsForCategory('tissue', parsed, INITIAL_PRODUCTS), undefined);
   assert.equal(getBrandsForCategory('all', parsed, INITIAL_PRODUCTS), undefined);
 
@@ -532,4 +562,122 @@ test('sanitizeStoreBrandList & getBrandsForCategory preserve uploaded brand phot
     brand: 'Mai Dubai',
   });
   assert.equal(filtered.length, 1);
+});
+
+test('hasAssignedDeliveryPartner distinguishes named couriers from default Anosh Dispatch', () => {
+  assert.equal(
+    hasAssignedDeliveryPartner({ courierName: 'Anosh Dispatch' }),
+    false,
+  );
+  assert.equal(
+    hasAssignedDeliveryPartner({ courierName: '   ' }),
+    false,
+  );
+  assert.equal(
+    hasAssignedDeliveryPartner({
+      assignedPartnerId: 'dp-101',
+      courierName: 'Anosh Dispatch',
+    }),
+    true,
+  );
+  assert.equal(
+    hasAssignedDeliveryPartner({
+      assignedPartnerId: 'dp-102',
+      courierName: 'Tariq Al-Mansoor',
+    }),
+    true,
+  );
+});
+
+test('resolveLocalizedProductCopy prefers admin product.nameAr and Arabic search matches nameAr', () => {
+  const customProduct = {
+    ...INITIAL_PRODUCTS[0],
+    id: 'prod-custom-ar',
+    name: 'Anosh Spring 500ml',
+    nameAr: 'مياه أنوش ينابيع ٥٠٠ مل',
+  };
+
+  assert.equal(resolveLocalizedProductCopy('en', customProduct).name, 'Anosh Spring 500ml');
+  assert.equal(
+    resolveLocalizedProductCopy('ar', customProduct, {
+      name: 'اسم تجريبي قديم',
+      tagline: 'وصف',
+      description: 'تفاصيل',
+    }).name,
+    'مياه أنوش ينابيع ٥٠٠ مل',
+  );
+
+  const withoutCustomAr = { ...customProduct, nameAr: '   ' };
+  assert.equal(
+    resolveLocalizedProductCopy('ar', withoutCustomAr, {
+      name: 'الاسم الافتراضي',
+      tagline: 'وصف',
+      description: 'تفاصيل',
+    }).name,
+    'الاسم الافتراضي',
+  );
+  assert.equal(
+    resolveLocalizedProductCopy('ar', withoutCustomAr).name,
+    'Anosh Spring 500ml',
+  );
+
+  const matched = filterAndSortProducts([customProduct], {
+    query: 'ينابيع',
+  });
+  assert.equal(matched.length, 1);
+});
+
+test('formatBahrainAddressLines formats Flat no, House/Building, Road/Street, Area, Kingdom of Bahrain and preserves legacy fallback', () => {
+  const numericEntry = {
+    flatNo: '4',
+    houseBuilding: '1311',
+    roadStreet: '533',
+    area: 'East Riffa',
+    country: 'Kingdom of Bahrain',
+  };
+  assert.equal(
+    formatBahrainAddressLines(numericEntry).join('\n'),
+    [
+      'Flat no: 4',
+      'House / Building: 1311',
+      'Road / Street: 533',
+      'East Riffa',
+      'Kingdom of Bahrain',
+    ].join('\n'),
+  );
+  assert.equal(
+    formatBahrainAddressLines(numericEntry, 'ar').join('\n'),
+    [
+      'Flat no: 4',
+      'House / Building: 1311',
+      'Road / Street: 533',
+      'East Riffa',
+      'مملكة البحرين',
+    ].join('\n'),
+  );
+
+  const descriptiveVilla = {
+    houseBuilding: 'Villa 24',
+    roadStreet: 'Road 2412',
+    area: 'Juffair',
+  };
+  assert.equal(
+    formatBahrainAddressLines(descriptiveVilla).join('\n'),
+    ['Villa 24', 'Road 2412', 'Juffair', 'Kingdom of Bahrain'].join('\n'),
+  );
+  assert.equal(
+    formatBahrainAddressInline(descriptiveVilla),
+    'Villa 24, Road 2412, Juffair, Kingdom of Bahrain',
+  );
+  assert.equal(getAddressAreaLabel(descriptiveVilla), 'Juffair');
+
+  // Legacy saved address without new structured keys falls back cleanly
+  const legacyAddress = {
+    street: 'Bldg 18, Road 12',
+    city: 'Manama',
+  };
+  assert.equal(
+    formatBahrainAddressLines(legacyAddress).join('\n'),
+    ['Bldg 18, Road 12', 'Manama', 'Kingdom of Bahrain'].join('\n'),
+  );
 });

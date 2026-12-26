@@ -26,12 +26,24 @@ export const IMAGE_REGISTRY: Record<ImageKey, ImageSource> = {
   'profile-avatar': require('../../assets/images/profile-avatar.jpg'),
 };
 
+const LEGACY_STORAGE_RE =
+  /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/anosh-trading-bh\.firebasestorage\.app\/o\/catalog%2Flegacy%2F(products|brands)%2F([^?%]+)\.(?:jpe?g|png|webp)\b/i;
+
+export function optimizeImageUrl(url: string): string {
+  const clean = url.trim();
+  const match = LEGACY_STORAGE_RE.exec(clean);
+  if (match) {
+    return `https://anosh-trading-bh.web.app/catalog/${match[1]}/${match[2]}.webp`;
+  }
+  return clean;
+}
+
 export function resolveMediaSource(
   imageKey: ImageKey,
   imageUrl?: string | null,
 ): ImageSource {
   if (imageUrl && /^https?:\/\//i.test(imageUrl)) {
-    return { uri: imageUrl };
+    return { uri: optimizeImageUrl(imageUrl) };
   }
   return IMAGE_REGISTRY[imageKey] ?? IMAGE_REGISTRY['product-water-20l'];
 }

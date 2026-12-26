@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeScreen } from '../../components/SafeScreen';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,17 +20,23 @@ import { FONTS, RADII, SHADOWS } from '../../theme/tokens';
 import { RootStackParamList } from '../../types';
 import {
   canCustomerCancelOrder,
+  formatBahrainAddressLines,
   getOrderStatusLabel,
+  hasAssignedDeliveryPartner,
   isCancellationInReview,
   ORDER_STEPS,
 } from '../../utils/orderLogic';
-import { formatDateShort, formatTimeShort } from '../../utils/validation';
+import {
+  formatDateShort,
+  formatStoreTelUrl,
+  formatTimeShort,
+} from '../../utils/validation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OrderTracking'>;
 
 export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
   const { colors } = useTheme();
-  const { t, getOrderStatusText } = useLanguage();
+  const { t, getOrderStatusText, language } = useLanguage();
   const { orders, cancelOrder, reorder } = useApp();
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -196,6 +202,90 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
           />
         ) : null}
         */}
+
+        {/* Assigned Delivery Partner Card */}
+        {hasAssignedDeliveryPartner(order) && !isFailed ? (
+          <View
+            style={[
+              styles.card,
+              SHADOWS.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View style={styles.courierRow}>
+              <View
+                style={[
+                  styles.courierIconBox,
+                  { backgroundColor: colors.surfaceBlueTint },
+                ]}
+              >
+                <Ionicons
+                  name="bicycle-outline"
+                  size={20}
+                  color={colors.primaryDark}
+                  accessible={false}
+                />
+              </View>
+              <View style={styles.courierDetails}>
+                <Text
+                  style={[styles.courierLabel, { color: colors.textTertiary }]}
+                >
+                  {t('tracking.courier')}
+                </Text>
+                <Text
+                  style={[styles.courierName, { color: colors.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {order.courierName}
+                </Text>
+                <Text
+                  style={[styles.courierSub, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {[order.courierVehicle, order.courierPhone]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </Text>
+              </View>
+              {order.courierPhone ? (
+                <Pressable
+                  onPress={() => {
+                    const url = formatStoreTelUrl(order.courierPhone);
+                    if (url) {
+                      Linking.openURL(url).catch(() => {});
+                    }
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t('tracking.callCourier')} ${order.courierName}`}
+                  style={({ pressed }) => [
+                    styles.courierCallBtn,
+                    {
+                      backgroundColor: colors.primary,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="call-outline"
+                    size={15}
+                    color={colors.textOnPrimary}
+                  />
+                  <Text
+                    style={[
+                      styles.courierCallText,
+                      { color: colors.textOnPrimary },
+                    ]}
+                  >
+                    {t('tracking.callCourier')}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
 
         {/* Horizontal Stepper */}
         {!isFailed ? (
@@ -402,9 +492,8 @@ export const OrderTrackingScreen: React.FC<Props> = ({ navigation, route }) => {
               {order.address.recipientName} ({order.address.label})
             </Text>
             <Text style={[styles.addrLine, { color: colors.textSecondary }]}>
-              {order.address.street}
-              {order.address.landmark ? `, ${order.address.landmark}` : ''},{' '}
-              {order.address.city} {order.address.postalCode}
+              {formatBahrainAddressLines(order.address, language).join('\n')}
+              {order.address.landmark ? `\n${order.address.landmark}` : ''}
             </Text>
             <Text style={[styles.addrLine, { color: colors.textSecondary }]}>
               Phone: {order.customerPhone}
@@ -570,6 +659,48 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontFamily: FONTS.displayBold,
     fontSize: 16,
+  },
+  courierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  courierIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: RADII.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  courierDetails: {
+    flex: 1,
+    gap: 2,
+  },
+  courierLabel: {
+    fontFamily: FONTS.bodySemi,
+    fontSize: 11,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  courierName: {
+    fontFamily: FONTS.displayBold,
+    fontSize: 15,
+  },
+  courierSub: {
+    fontFamily: FONTS.body,
+    fontSize: 12.5,
+  },
+  courierCallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: RADII.pill,
+  },
+  courierCallText: {
+    fontFamily: FONTS.bodyBold,
+    fontSize: 12.5,
   },
   stepperBox: {
     borderRadius: RADII.md,

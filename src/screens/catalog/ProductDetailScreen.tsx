@@ -226,6 +226,8 @@ export const ProductDetailScreen: React.FC<Props> = ({ navigation, route }) => {
                 source={resolveMediaSource(product.imageKey, product.imageUrl)}
                 style={styles.heroImage}
                 contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={120}
               />
               {product.badgeText ? (
                 <View

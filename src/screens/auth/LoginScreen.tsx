@@ -45,7 +45,7 @@ const SHOW_DEMO_AUTH = process.env.EXPO_PUBLIC_ENABLE_DEMO_AUTH === 'true';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Auth'>;
 type AuthMode = 'login' | 'signup' | 'reset';
-type ResetStep = 'email' | 'verify';
+type ResetStep = 'email' | 'verify' | 'password';
 
 interface GlassFieldProps extends Omit<TextInputProps, 'style'> {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -145,7 +145,9 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
     login,
     register,
     loginDemoUser,
-    requestPasswordReset,
+    requestPasswordResetOtp,
+    verifyPasswordResetOtp,
+    confirmPasswordResetWithOtp,
     submitAccountRecoveryRequest,
     openPrivacyPolicy,
   } = useApp();
@@ -165,8 +167,17 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetSentEmail, setResetSentEmail] = useState<string | null>(null);
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetCooldown, setResetCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const completedAuthRef = useRef(false);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const timer = setTimeout(() => setResetCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resetCooldown]);
 
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -229,6 +240,9 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
     if (nextMode === 'reset') {
       setResetStep('email');
       setResetSentEmail(null);
+      setResetOtp('');
+      setResetToken('');
+      setResetCooldown(0);
       setRecoveryMode(false);
       setRecoverySent(false);
     }
@@ -293,14 +307,69 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
 
     setSubmitting(true);
     try {
-      const res = await requestPasswordReset(email);
+      const res = await requestPasswordResetOtp(email);
       if (!res.ok) {
-        setFormError(res.error ?? 'Could not send reset email.');
+        setFormError(res.error ?? 'Could not send OTP email.');
         return;
       }
       triggerLayoutEase();
-      setResetSentEmail(email.trim());
+      setResetSentEmail(res.data?.maskedEmail ?? email.trim());
+      setResetCooldown(res.data?.resendCooldownSeconds ?? 60);
+      setResetOtp('');
+      setResetToken('');
       setResetStep('verify');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyResetOtp = async () => {
+    if (submitting) return;
+    const digits = resetOtp.replace(/\D/g, '');
+    if (digits.length !== 6) {
+      setErrors({ otp: 'Enter the 6-digit OTP code sent to your email.' });
+      return;
+    }
+    setErrors({});
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      const res = await verifyPasswordResetOtp(email, digits);
+      if (!res.ok || !res.data?.resetToken) {
+        setFormError(res.error ?? 'Invalid or expired OTP code.');
+        return;
+      }
+      triggerLayoutEase();
+      setResetToken(res.data.resetToken);
+      setPassword('');
+      setConfirmPassword('');
+      setResetStep('password');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmResetPassword = async () => {
+    if (submitting) return;
+    const pErr = validatePassword(password);
+    const cErr =
+      password !== confirmPassword ? 'Passwords do not match.' : null;
+    setErrors({ password: pErr, confirmPassword: cErr });
+    setFormError(null);
+    if (pErr || cErr) return;
+
+    setSubmitting(true);
+    try {
+      const res = await confirmPasswordResetWithOtp(
+        email,
+        resetToken,
+        password,
+      );
+      if (!res.ok) {
+        setFormError(res.error ?? 'Could not update password.');
+        return;
+      }
+      handleCompleteReset();
     } finally {
       setSubmitting(false);
     }
@@ -308,7 +377,12 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleCompleteReset = () => {
     setResetSentEmail(null);
+    setResetOtp('');
+    setResetToken('');
+    setResetCooldown(0);
     setResetStep('email');
+    setPassword('');
+    setConfirmPassword('');
     setRecoveryMode(false);
     setRecoverySent(false);
     switchMode('login');
@@ -543,8 +617,10 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                     : recoveryMode
                       ? t('auth.recoverySub')
                       : resetStep === 'email'
-                        ? 'Enter your registered email to receive a password reset link'
-                        : `Check ${email.trim()} for your Firebase reset link`}
+                        ? 'Enter your registered email to receive a 6-digit OTP'
+                        : resetStep === 'verify'
+                          ? `Enter the 6-digit OTP sent to ${resetSentEmail || email.trim()}`
+                          : 'OTP verified — choose your new password'}
               </Text>
 
               {mode === 'reset' && recoveryMode && recoverySent ? (
@@ -651,7 +727,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                         onSubmitEditing={handleSubmitRecovery}
                       />
                     </>
-                  ) : (
+                  ) : resetStep === 'email' ? (
                     <GlassField
                       icon="mail-outline"
                       placeholder={t('auth.registeredEmail')}
@@ -662,15 +738,91 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                       onChangeText={(val) => {
                         setEmail(val);
                         clearError('email');
-                        if (resetStep === 'verify') {
-                          setResetStep('email');
-                          setResetSentEmail(null);
-                        }
                       }}
                       error={errors.email}
                       returnKeyType="done"
                       onSubmitEditing={handleRequestResetCode}
                     />
+                  ) : resetStep === 'verify' ? (
+                    <>
+                      <GlassField
+                        icon="keypad-outline"
+                        placeholder={t('auth.verificationCode')}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        value={resetOtp}
+                        onChangeText={(val) => {
+                          setResetOtp(val.replace(/\D/g, '').slice(0, 6));
+                          clearError('otp');
+                        }}
+                        error={errors.otp}
+                        rightLabel={
+                          resetCooldown > 0
+                            ? `${resetCooldown}s`
+                            : 'Resend'
+                        }
+                        rightAccessibilityLabel="Resend OTP code"
+                        onRightPress={
+                          resetCooldown > 0 ? undefined : handleRequestResetCode
+                        }
+                        returnKeyType="done"
+                        onSubmitEditing={handleVerifyResetOtp}
+                      />
+                      <Pressable
+                        onPress={() => {
+                          triggerLayoutEase();
+                          setResetStep('email');
+                          setResetOtp('');
+                          setResetSentEmail(null);
+                          setErrors({});
+                          setFormError(null);
+                        }}
+                        hitSlop={HIT_SLOP}
+                        style={styles.recoveryToggleBtn}
+                      >
+                        <Ionicons
+                          name="arrow-back-outline"
+                          size={14}
+                          color={colors.cyanSoft}
+                        />
+                        <Text
+                          style={[
+                            styles.recoveryToggleText,
+                            { color: colors.cyanSoft },
+                          ]}
+                        >
+                          {t('auth.changeEmail')}
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <>
+                      <GlassField
+                        icon="lock-closed-outline"
+                        placeholder={t('auth.newPassword')}
+                        isPassword
+                        value={password}
+                        onChangeText={(val) => {
+                          setPassword(val);
+                          clearError('password');
+                        }}
+                        error={errors.password}
+                        returnKeyType="next"
+                      />
+                      <GlassField
+                        icon="checkmark-circle-outline"
+                        placeholder={t('auth.confirmNewPassword')}
+                        isPassword
+                        value={confirmPassword}
+                        onChangeText={(val) => {
+                          setConfirmPassword(val);
+                          clearError('confirmPassword');
+                        }}
+                        error={errors.confirmPassword}
+                        returnKeyType="done"
+                        onSubmitEditing={handleConfirmResetPassword}
+                      />
+                    </>
                   )
                 ) : (
                   <>
@@ -771,7 +923,9 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                           : handleSubmitRecovery
                         : resetStep === 'email'
                           ? handleRequestResetCode
-                          : handleCompleteReset
+                          : resetStep === 'verify'
+                            ? handleVerifyResetOtp
+                            : handleConfirmResetPassword
                 }
                 accessibilityRole="button"
                 style={({ pressed }) => [
@@ -797,7 +951,9 @@ export const LoginScreen: React.FC<Props> = ({ navigation, route }) => {
                             : t('auth.submitRecovery')
                           : resetStep === 'email'
                             ? t('auth.sendCode')
-                            : t('auth.backToLogin')}
+                            : resetStep === 'verify'
+                              ? 'Verify OTP'
+                              : t('auth.updatePassword')}
                 </Text>
               </Pressable>
 
